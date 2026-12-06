@@ -11,19 +11,37 @@ integration lets your house take part: it knows when you snooze, stop, nap, wind
 bed, turns switches on and off for your own automations, and works out backstops that step in
 with lights and speakers if you're still in bed when you should be up.
 
-This repo holds only the latest version of the integration (**0.6.0**), plus generic
+This repo holds only the latest version of the integration (**0.6.2**), plus generic
 blueprints you can import with one tap.
 
-**New with app 0.6.0 (integration 0.6.0):** the backstops work with My week and rotations too,
-not only a work calendar. When Home Assistant gets drive times from Google (**Drive times from**),
-the phone no longer asks Google for the same morning, and a daily limit under **Configure → Keys**
-keeps the requests down. Work trips, vacations and days off kept in the app turn the backstops off
-for those days, and with your presence set under **Configure**, the backstops stay off while
-you're away from home (after 30 minutes away, and not on a night whose bedtime started at home).
-Use a `person` entity or a GPS tracker for presence, not a Wi-Fi or router tracker, which can mark
-a sleeping phone as away. A new **Waiting on you** sensor
-(`binary_sensor.bedtime_bridge_waiting_on_you`) is on while an alarm is ringing, snoozed or not
-answered, for your own automations. Update from the Marketplace.
+**New with app 0.6.1 (integrations 0.6.1 and 0.6.2):**
+
+- **Backstops for appointments.** Before you leave for one with a place, and after your last alarm
+  (15, 30 and 45 minutes by default) for one at home or with no place. Each appointment has its own
+  Backstops switch in the app.
+- **Backstops set from the app.** **Configure → Backstops** has a **Backstops for work shifts**
+  switch and **Use different times for appointments**. The app's **Settings → Backstops** changes
+  the switch and every backstop time, and saves them here, so the app and Home Assistant always show
+  the same. Only the backstops switch and times can be changed this way. If the house backstop reads
+  your own sensors (House backstop reads), those don't follow the switch.
+- **Notifications in your time zone.** Away in another time zone, the notifications, the briefing
+  and the Live Activity say the time where you are.
+- **Backstops stay on while you're at work.** Being away from home only counts from the evening
+  (your go-to-bed reminder, or 3 hours before your first alarm). Before that, tomorrow's backstops
+  stay armed; a real night away still turns them off, and coming home arms them again.
+- **No wind-down after you've gone to bed.** If Bedtime already ran that night, new alarms go
+  straight to Bedtime: no wind-down and no reminders.
+- **For automations:** two new backstop statuses, `idle_appointment_off` and `idle_shifts_off`
+  (see Troubleshooting). Add them to any watchdog that lists the idle statuses.
+
+**Since app 0.6.0:** the backstops work with My week and rotations too, not only a work calendar.
+Work trips, vacations and days off kept in the app turn them off for those days. With your presence set
+under **Configure**, they stay off while you're away from home for the evening. Use a `person`
+entity or a GPS tracker for presence, not a Wi-Fi or router tracker, which can mark a sleeping phone
+as away. When Home Assistant gets drive times from Google (**Drive times from**), the phone no
+longer asks Google for the same morning, and a daily limit under **Configure → Keys** keeps the
+requests down. The **Waiting on you** sensor (`binary_sensor.bedtime_bridge_waiting_on_you`) is on
+while an alarm is ringing, snoozed or not answered. Update from the Marketplace.
 
 ---
 
@@ -62,7 +80,7 @@ Copy `custom_components/bedtime_bridge` from this repo into your Home Assistant
 3. The last step shows a **Pair Bedtime Bridge** link. Open that step in the Home Assistant app
    on your iPhone and tap the link: both addresses are saved in Bedtime Bridge. If the link
    doesn't open, copy it into the app's address field (**Settings → Home Assistant** in
-   Bedtime Bridge, or Smart home › Home Assistant when Settings is grouped).
+   Bedtime Bridge, or Smart home → Home Assistant when Settings is grouped).
 
 You can see the pairing link again under the integration's **Configure**. Everything else in
 the options is optional.
@@ -180,7 +198,7 @@ Shifts and calendar**. Without one, skip that blueprint.
 
 - **Settings → Devices & services → Bedtime Bridge** shows its switches and sensors: next alarm,
   last plan, the backstop times, snoozing.
-- In the app, **Settings → Home Assistant** (Smart home › Home Assistant when grouped) shows **Connected**.
+- In the app, **Settings → Home Assistant** (Smart home → Home Assistant when grouped) shows **Connected**.
 - Tap **Set alarms** in the app: the integration's Last plan sensor updates. (**Preview
   tomorrow** only shows a plan and sets nothing, so the sensor stays as it was.)
 
@@ -196,7 +214,20 @@ Shifts and calendar**. Without one, skip that blueprint.
 - **A switch never turns on:** check the helper's choice under **Configure**. With **Use mine**
   and nothing picked, that helper isn't used. A binary sensor is only read.
 - **The backstop never runs:** its status sensor (`sensor.bedtime_bridge_ladder_status`) must read
-  `armed`; the sensor's reason says why it isn't.
+  `armed`; the sensor's reason says why it isn't. The statuses:
+  - `armed`: set for the morning. `done`: the morning is over.
+  - `idle_no_shift`: no work that morning. `idle_leave`: on vacation or a day off.
+    `idle_override_off`: the shift override is Off, or the shift was skipped in the app.
+    `idle_uncovered`: that shift type isn't one of your **Shift types with backstops**.
+  - `idle_own_off`: your own alarm, with its backstops switched off.
+  - `idle_appointment_off`: switched off for that appointment (from 0.6.1).
+  - `idle_shifts_off`: switched off for work shifts, in **Configure → Backstops** or the app's
+    **Settings → Backstops** (from 0.6.2).
+  - `idle_remote`: a day at home with no room before the start. `idle_duty`: the morning after a
+    duty night, already at work. `idle_away`: away from home for the evening.
+  - `fault`: something went wrong; the reason says what.
+- **A backstop change from the app didn't stick:** the app needs to reach Home Assistant to save
+  it. If it can't, it puts the setting back and says so. Try again when you're home or online.
 - **After an update:** restart Home Assistant. Your settings and pairing stay.
 
 ### Upgrading to 0.4.12

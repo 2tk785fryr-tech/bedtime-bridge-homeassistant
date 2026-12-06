@@ -39,7 +39,12 @@ class BridgeSensorDescription(SensorEntityDescription):
 LADDER_STATUSES = [
     "armed", "done", "idle_override_off", "idle_leave", "idle_uncovered", "idle_no_shift", "idle_own_off", "idle_remote", "idle_duty",
     # Pre-TestFlight review (H2).
-    "idle_away", "fault",
+    "idle_away",
+    # v0.6.1 item 17.
+    "idle_appointment_off",
+    # v0.6.1 item 35.
+    "idle_shifts_off",
+    "fault",
 ]
 
 

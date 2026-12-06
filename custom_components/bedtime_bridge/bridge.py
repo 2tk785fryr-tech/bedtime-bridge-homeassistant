@@ -103,6 +103,15 @@ from .const import (
     HOUSE_OLD,
     DEFAULT_LADDER_SHIFT_TYPES,
     ladder_shift_types,
+    APP_BACKSTOP_OPTIONS,
+    APP_BACKSTOP_SETTINGS,
+    APPOINTMENT_TIMES,
+    CONF_APPOINTMENT_OWN_TIMES,
+    CONF_LADDER_SHIFTS_ON,
+    MSG_BACKSTOP_SETTINGS,
+    appointment_minutes,
+    appointment_own_times,
+    ladder_shifts_on,
     CONF_CLEAR_TAGS,
     RESTART_NOTIFICATION_TAGS,
     clear_tags,
@@ -306,6 +315,13 @@ OFF_DAYS_AHEAD = 14
 # Pre-TestFlight review (merged M6): presence must say away this long before the backstops stand
 # down, so a tracker that drops a sleeping phone off Wi-Fi for a moment doesn't disarm them.
 AWAY_AFTER = timedelta(minutes=30)
+# v0.6.1 item 28: away only counts for a morning's backstops from the evening before: the go-to-bed
+# time, or this long before the first alarm, whichever is earlier. During the day (at work, at the
+# shops) the backstops stay armed.
+EVENING_BEFORE_ALARM = timedelta(hours=3)
+# How far before the morning a go-to-bed time or first alarm can be and still belong to it.
+EVENING_LOOKBACK = timedelta(hours=18)
+REASON_CHECKED_THIS_EVENING = "Armed; checked again this evening if you're away"
 
 
 def leave_covers(event: dict[str, Any], day: Any) -> bool:
@@ -335,6 +351,8 @@ class BedtimeBridge:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
+        # v0.6.1 item 35: the options as loaded, to tell a backstops-only change (no reload).
+        self._loaded_options: dict[str, Any] = dict(entry.options)
         self.state: dict[str, Any] = {**empty_state(), **plan_record(), **pending_record()}
         # v0.6.0 item 36: backstop recalculations run one at a time (they await the calendar).
         self._ladder_lock = asyncio.Lock()
@@ -385,6 +403,8 @@ class BedtimeBridge:
         self._ladder_retry_unsub: Callable[[], None] | None = None
         # Pre-TestFlight review (merged M6): the backstops looked at again once away long enough.
         self._away_unsub: Callable[[], None] | None = None
+        # v0.6.1 item 28: the backstops looked at again when the evening starts.
+        self._evening_unsub: Callable[[], None] | None = None
         # v0.5.3 item 35: Good Morning's resends, while it hasn't reported it ran.
         self._resend_unsubs: list[Callable[[], None]] = []
         # v0.5.4 item 60: the bedtime briefing's fallback, while tonight's plan hasn't come.
@@ -455,6 +475,8 @@ class BedtimeBridge:
         self.state = {**empty_state(), **plan_record(), **pending_record(), **stored.get("state", {})}
         self.settings = stored.get("settings", {})
         timefmt.set_24h(bool(self.state.get("clock_24h")))
+        # v0.6.1 item 24: the phone's time zone, kept with the plan.
+        timefmt.set_time_zone(self.state.get("time_zone"))
 
     @callback
     def async_start(self) -> None:
@@ -536,9 +558,116 @@ class BedtimeBridge:
                 flat[key] = int(value)
         for key in LADDER_SETTINGS:
             flat[key] = int(self.setting_value(key))
+        # v0.6.1 item 35: the backstops switch and appointments' times, so the app shows them.
+        flat.update(self.backstop_options())
         if leads:
             flat["shift_lead_minutes"] = leads
         return flat
+
+    # MARK: v0.6.1 item 35: the backstops switch and times, from the app
+
+    def backstop_options(self) -> dict[str, Any]:
+        """The work shifts switch and appointments' own times, as the options have them."""
+        options = self.raw_options
+        return {
+            CONF_LADDER_SHIFTS_ON: ladder_shifts_on(options),
+            CONF_APPOINTMENT_OWN_TIMES: appointment_own_times(options),
+            **{key: appointment_minutes(options, key) for key in APPOINTMENT_TIMES},
+        }
+
+    def backstop_settings(self) -> dict[str, Any]:
+        """Everything Settings › Backstops shows: the switch, the work shift times (the
+        Backstops numbers) and appointments' own times."""
+        return {
+            **{key: int(self.setting_value(key)) for key in APP_BACKSTOP_SETTINGS},
+            **self.backstop_options(),
+        }
+
+    async def _backstop_settings_from_app(self, data: dict[str, Any]) -> dict[str, Any]:
+        """The phone changed the backstops switch or times (`backstops`: only what changed; none
+        just asks). Each value is checked against the same ranges as Configure and the numbers,
+        and both sets of times must stay in order (early, then deadline, then late). Nothing is
+        saved unless all of it is good. Only these are ever written: never keys or other options.
+        Saved into the integration's own options and numbers, so Configure and the device page
+        show the same; changing only these options doesn't reload the integration."""
+        changes = data.get("backstops")
+        if changes is None:
+            changes = {}
+        if not isinstance(changes, dict):
+            return {"backstop_settings_error": "Backstop settings need names and values", "backstop_settings": self.backstop_settings()}
+        error = None
+        for key, value in changes.items():
+            if key in (CONF_LADDER_SHIFTS_ON, CONF_APPOINTMENT_OWN_TIMES):
+                if not isinstance(value, bool):
+                    error = f"{key} must be on or off"
+            elif key in APP_BACKSTOP_SETTINGS or key in APPOINTMENT_TIMES:
+                _name, low, high, step, _default = LADDER_SETTINGS.get(key) or APPOINTMENT_TIMES[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) != value:
+                    error = f"{key} must be a whole number of minutes"
+                elif not low <= value <= high:
+                    error = f"{key} must be between {low} and {high}"
+                elif (int(value) - low) % step:
+                    # v0.6.1 item 44d: in the same steps as Configure and the numbers.
+                    error = f"{key} must be in steps of {step} minutes"
+            else:
+                error = f"{key} can't be changed from the app"
+            if error:
+                break
+        current = self.backstop_settings()
+        if error:
+            return {"backstop_settings_error": error, "backstop_settings": current}
+        merged = {**current, **{key: v if isinstance(v, bool) else int(v) for key, v in changes.items()}}
+        # v0.6.1 item 44b: a set's order is only checked when the message changes one of its
+        # times, so numbers already crossed on the device page don't block every other change.
+        work = ("rung_early_minutes", "rung_deadline_minutes", "rung_late_minutes")
+        if any(key in changes for key in work):
+            early, deadline, late = (merged[key] for key in work)
+            if not early > deadline > late:
+                error = "Early has to come before deadline, and deadline before late"
+        if error is None and any(key in changes for key in APPOINTMENT_TIMES):
+            early, deadline, late = (merged[key] for key in APPOINTMENT_TIMES)
+            if not early > deadline > late:
+                error = "Appointments' early has to come before deadline, and deadline before late"
+        if error:
+            return {"backstop_settings_error": error, "backstop_settings": current}
+        setting_changes = {k: merged[k] for k in APP_BACKSTOP_SETTINGS if k in changes and merged[k] != self.settings.get(k)}
+        option_changes = {k: merged[k] for k in APP_BACKSTOP_OPTIONS if k in changes and merged[k] != self.raw_options.get(k)}
+        if setting_changes:
+            self.settings.update(setting_changes)
+            self._changed()
+        if option_changes:
+            self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, **option_changes})
+        if setting_changes or option_changes:
+            _LOGGER.debug("Bedtime Bridge: backstop settings changed from the app (%s)", ", ".join([*setting_changes, *option_changes]))
+            self.hass.async_create_task(self._recompute_ladder())
+        return {"backstop_settings_set": True, "backstop_settings": self.backstop_settings()}
+
+    def options_changed(self, options: dict[str, Any]) -> bool:
+        """v0.6.1 item 35: whether a change to the options needs a reload. Only the backstops
+        switch and appointments' times changed (from the app, or Configure): no reload, nothing
+        is dropped; the backstops are worked out again."""
+        before = self._loaded_options
+        keys = set(before) | set(options)
+        changed = {key for key in keys if self._option_in_use(before, key) != self._option_in_use(options, key)}
+        if changed and changed <= set(APP_BACKSTOP_OPTIONS):
+            self._loaded_options = dict(options)
+            self.hass.async_create_task(self._recompute_ladder())
+            return False
+        return True
+
+    def _option_in_use(self, options: dict[str, Any], key: str) -> Any:
+        """v0.6.1 item 44f: the value an option has in use. The first Save on Configure ›
+        Backstops also stores that page's other options, never saved before, at what they already
+        were (the default shift types, the house backstop's source, empty lists): that isn't a
+        change, so a backstops-only save still doesn't reload."""
+        merged = {**self.entry.data, **options}
+        if key == CONF_LADDER_SHIFT_TYPES:
+            return ladder_shift_types(merged)
+        if key == CONF_HOUSE_BACKSTOP:
+            return merged.get(key) or HOUSE_OLD
+        if key in (CONF_OLD_RUNGS, CONF_RESTART_AUTOMATIONS):
+            return options.get(key) or []
+        return options.get(key)
 
     def _adopt_app_settings(self, app_settings: dict[str, Any]) -> None:
         """First plan seeds the HA numbers from the phone; after that HA wins."""
@@ -586,6 +715,7 @@ class BedtimeBridge:
             MSG_REPORT: self._report,
             MSG_HEALTH: self._health,
             MSG_SET_SETTING: self._set_setting_from_app,
+            MSG_BACKSTOP_SETTINGS: self._backstop_settings_from_app,
             MSG_PLAN_CURRENT: self._plan_current,
         }.get(kind)
         # v0.5.2 item 11: the app's version, checked on every message; every reply says ours.
@@ -647,6 +777,13 @@ class BedtimeBridge:
         if isinstance(data.get("clock_24h"), bool) and data["clock_24h"] != self.state.get("clock_24h"):
             self.state["clock_24h"] = data["clock_24h"]
             timefmt.set_24h(data["clock_24h"])
+            self._changed()
+        # v0.6.1 item 24: the phone's time zone ("America/Los_Angeles"), sent like the clock style,
+        # so notifications say the time where the phone is. Names Home Assistant doesn't know are
+        # left out (and older apps don't send one): times then read in Home Assistant's zone.
+        if timefmt.valid_zone(data.get("time_zone")) and data["time_zone"] != self.state.get("time_zone"):
+            self.state["time_zone"] = data["time_zone"]
+            timefmt.set_time_zone(data["time_zone"])
             self._changed()
         if isinstance(data.get("notification_levels"), dict):
             self.state["notification_levels"] = {
@@ -1348,6 +1485,15 @@ class BedtimeBridge:
         )
         return ldr.Offsets.from_dict(self.state.get("ladder_offsets"))
 
+    def _offsets_for(self, morning: ldr.Morning, offsets: ldr.Offsets) -> ldr.Offsets:
+        """v0.6.1 item 35: an appointment with a place (a leave-by) uses appointments' own times
+        while "Use different times for appointments" is on; everything else, the work shift times."""
+        if morning.kind != "appointment" or morning.fixed_times or not appointment_own_times(self.options):
+            return offsets
+        early, deadline, late = (appointment_minutes(self.options, key) for key in APPOINTMENT_TIMES)
+        own = ldr.Offsets(early=early, deadline=deadline, late=late, first_day_back=offsets.first_day_back)
+        return own if own.valid else offsets
+
     @staticmethod
     def _ladder_locked(ladder: dict[str, Any], now: datetime) -> bool:
         """From the early rung until 60 minutes after the late rung, nothing recomputes it."""
@@ -1393,12 +1539,26 @@ class BedtimeBridge:
     async def _recompute_ladder_now(self, passed_before: dict[str, Any] | None) -> None:
         now = dt_util.utcnow()
         ladder = self.state.get("ladder") or {}
-        if self._ladder_locked(ladder, now):
+        # v0.6.1 item 44c: work shift backstops switched off clears a locked shift morning too,
+        # so turning them off in the middle of a morning stops the rest of them.
+        shifts_switched_off = ladder.get("kind") == "shift" and not ladder_shifts_on(self.options)
+        if self._ladder_locked(ladder, now) and not shifts_switched_off:
             self._schedule_ladder_rollover()
             return
         offsets = self._ladder_offsets()
         morning, status, reason = await self._ladder_morning(now, offsets)
-        if morning is not None and self.away_for_backstops(now):
+        waiting_for_evening = False
+        if morning is not None:
+            # v0.6.1 item 28: during the day, tomorrow's backstops stay armed whatever presence
+            # says; away only counts from the evening, and is looked at again when it starts.
+            evening = self._backstops_evening(morning, offsets)
+            if now < evening and not self.is_home():
+                waiting_for_evening = True
+                self._cancel_away_check()
+                self._schedule_evening_check(evening)
+            else:
+                self._cancel_evening_check()
+        if morning is not None and not waiting_for_evening and self.away_for_backstops(now):
             # Pre-TestFlight review (H2): away from home (the integration's own presence; unknown
             # counts as home), so the house backstops aren't armed. Looked at again when presence
             # changes (inside the morning lock, an armed morning stays armed).
@@ -1420,9 +1580,9 @@ class BedtimeBridge:
             shift_by = timedelta(minutes=delay.get("minutes", 0) - earlier)
             base = {rung: when + shift_by for rung, when in morning.fixed_times.items()}
         else:
-            base = ldr.rung_times(morning.leave_by, offsets, morning.first_day_back, delay.get("minutes", 0) - earlier)
+            base = ldr.rung_times(morning.leave_by, self._offsets_for(morning, offsets), morning.first_day_back, delay.get("minutes", 0) - earlier)
         floor = self.state.get("ladder_early_floor") or {}
-        if floor.get("morning") == morning.key and _time(floor.get("at")):
+        if floor.get("morning") == morning.key and _time(floor.get("at")) and "early" in base:
             base["early"] = max(base["early"], _time(floor["at"]))
         times = ldr.not_in_past(base, now)
         if passed_before and passed_before.get("status") == ldr.STATUS_ARMED and passed_before.get("morning") == morning.key:
@@ -1433,12 +1593,15 @@ class BedtimeBridge:
                     times[rung] = min(base[rung], was)
         self._set_ladder({
             "status": ldr.STATUS_ARMED,
-            "reason": None,
+            "reason": REASON_CHECKED_THIS_EVENING if waiting_for_evening else None,
             "morning": morning.key,
             "kind": morning.kind,
             "times": {rung: when.isoformat() for rung, when in times.items()},
             "leave_by": morning.leave_by.isoformat(),
             "leave_by_source": morning.leave_by_source,
+            # v0.6.1 review: fixed times (your own alarm, an appointment with no drive, a remote
+            # shift) have no real leave-by; weather and traffic leave them alone.
+            "fixed_times": bool(morning.fixed_times),
             "first_day_back": morning.first_day_back,
             "shift_start": morning.shift_start.isoformat() if morning.shift_start else None,
             "appointment": morning.appointment,
@@ -1479,11 +1642,15 @@ class BedtimeBridge:
             if morning.fixed_times:
                 late = max(morning.fixed_times.values()) + timedelta(minutes=delay)
             else:
-                late = ldr.rung_times(morning.leave_by, offsets, morning.first_day_back, delay)["late"]
+                late = ldr.rung_times(morning.leave_by, self._offsets_for(morning, offsets), morning.first_day_back, delay)["late"]
             return late + ldr.LADDER_TAIL <= now
 
         sensor = self.hass.states.get(self.options.get(CONF_SHIFT_SENSOR) or "")
-        if plan.get("schedule") == "app":
+        if not ladder_shifts_on(self.options):
+            # v0.6.1 item 35: switched off, no work shift gets backstops; appointments and your
+            # own alarms below keep their own switches.
+            status, reason = ldr.STATUS_SHIFTS_OFF, "Backstops are switched off for work shifts"
+        elif plan.get("schedule") == "app":
             # v0.6.0 item 19: the schedule is kept in the app (My week, a rotation): its workdays
             # come with the plan, with days off and leave already left out.
             shift_morning, status, reason = await self._app_schedule_morning(now, plan, finished)
@@ -1532,13 +1699,45 @@ class BedtimeBridge:
             elif last_alarm + timedelta(minutes=int((plan.get("offsets") or {}).get("late") or 45)) + ldr.LADDER_TAIL > now:
                 own_off = True
         appointment: ldr.Morning | None = None
-        if plan.get("type") == "appointment" and _time(plan.get("leave_by")):
-            appointment = ldr.Morning(
-                "appointment", _time(plan["leave_by"]), "plan", False,
-                appointment=plan.get("appointment"), appointment_start=_time(plan.get("appointment_start")),
-                weather_extra_minutes=int(plan.get("weather_extra_minutes") or 0), condition=plan.get("condition"),
-            )
+        appointment_off = False
+        if plan.get("type") == "appointment":
+            # v0.6.1 item 17: the app sends `backstops_on`. Missing (an older app): today's rule,
+            # backstops only with a leave-by. Off: none for this appointment. On with no drive (no
+            # place, or at home): the sent times after the last alarm, like your own alarm's.
+            backstops_on = plan.get("backstops_on")
+            appointment_start = _time(plan.get("appointment_start"))
+            if backstops_on is False:
+                over = appointment_start or (
+                    last_alarm + timedelta(minutes=int((plan.get("offsets") or {}).get("late") or 45)) if last_alarm else None
+                )
+                appointment_off = over is None or over + ldr.LADDER_TAIL > now
+            elif _time(plan.get("leave_by")):
+                appointment = ldr.Morning(
+                    "appointment", _time(plan["leave_by"]), "plan", False,
+                    appointment=plan.get("appointment"), appointment_start=appointment_start,
+                    weather_extra_minutes=int(plan.get("weather_extra_minutes") or 0), condition=plan.get("condition"),
+                )
+            elif backstops_on and "times" in plan and not plan.get("times"):
+                # v0.6.1 review: the app sends no times when there's no room before the start.
+                pass
+            elif backstops_on and (anchor := last_alarm or min(
+                (t for rung in ldr.RUNGS if (t := _time((plan.get("times") or {}).get(rung)))), default=None
+            )):
+                times = ldr.own_times(anchor, plan.get("offsets"), plan.get("times"))
+                if appointment_start:
+                    # v0.6.1 review: never after the start. Each rung at most a minute before it;
+                    # one that no longer comes after the last alarm, or lands on another's minute,
+                    # is left out.
+                    times = ldr.before_start(times, appointment_start, last_alarm)
+                if times:
+                    appointment = ldr.Morning(
+                        "appointment", anchor, "plan", False,
+                        appointment=plan.get("appointment"), appointment_start=appointment_start,
+                        fixed_times=times, firing=plan.get("firing") or "gentle",
+                    )
 
+        # v0.6.1 review: an appointment with its backstops switched off only turns off its own;
+        # a shift that morning keeps its backstops (and the status follows the shift).
         if appointment and shift_morning and plan.get("replaces_shift") and ldr.same_morning(
             appointment.appointment_start or appointment.leave_by, shift_morning.shift_start
         ):
@@ -1559,6 +1758,8 @@ class BedtimeBridge:
             return min(open_mornings, key=lambda m: m.leave_by), None, None
         if own_off:
             return None, ldr.STATUS_OWN_OFF, "Backstops are off for your own alarm"
+        if appointment_off:
+            return None, ldr.STATUS_APPOINTMENT_OFF, "No backstops: switched off for this appointment"
         # A finished appointment morning falls through to the shift branch's own status: never a
         # standing "done" (item 19), and never "armed" with no morning.
         if status == ldr.STATUS_ARMED:
@@ -1900,7 +2101,8 @@ class BedtimeBridge:
         leave-by) moves the rungs earlier by the difference not already applied."""
         ladder = self.state.get("ladder") or {}
         planned = _time(ladder.get("leave_by"))
-        if new_leave_by is None or planned is None or ladder.get("leave_by_source") != "plan":
+        if (new_leave_by is None or planned is None or ladder.get("leave_by_source") != "plan"
+                or ladder.get("fixed_times")):
             return
         needed = int((planned - new_leave_by).total_seconds() // 60)
         self._ladder_earlier(needed - ladder.get("traffic_minutes", 0), "traffic")
@@ -1909,7 +2111,8 @@ class BedtimeBridge:
         """Every 15 minutes from 2 hours before the early rung until leave-by: if the drive's
         forecast is worse than the plan allowed for, move the rungs still ahead earlier."""
         ladder = self.state.get("ladder") or {}
-        if ladder.get("status") != ldr.STATUS_ARMED:
+        if ladder.get("status") != ldr.STATUS_ARMED or ladder.get("fixed_times"):
+            # v0.6.1 review: fixed times have no drive to check the weather for.
             return
         now = dt_util.utcnow()
         early, leave_by = _time(ladder["times"].get("early")), _time(ladder.get("leave_by"))
@@ -2424,6 +2627,7 @@ class BedtimeBridge:
         if self._away_unsub:
             self._away_unsub()
             self._away_unsub = None
+        self._cancel_evening_check()
         if self._ladder_unsub:
             self._ladder_unsub()
             self._ladder_unsub = None
@@ -3198,6 +3402,40 @@ class BedtimeBridge:
             self._schedule_away_check(since + AWAY_AFTER)
             return False
         return True
+
+    def _backstops_evening(self, morning: ldr.Morning, offsets: ldr.Offsets) -> datetime:
+        """v0.6.1 item 28: when the evening before `morning` starts, for away: tonight's go-to-bed
+        time, or EVENING_BEFORE_ALARM before the first alarm, whichever is earlier. With no alarm
+        known, the first backstop stands in for it."""
+        if morning.fixed_times:
+            anchor = min(morning.fixed_times.values())
+        else:
+            anchor = min(ldr.rung_times(morning.leave_by, self._offsets_for(morning, offsets), morning.first_day_back).values())
+        first = _time(self.state.get("series_start"))
+        if first is not None and anchor - EVENING_LOOKBACK < first <= anchor:
+            anchor = first
+        evening = anchor - EVENING_BEFORE_ALARM
+        bed = self.wind_down._t("go_to_bed")
+        if bed is not None and anchor - EVENING_LOOKBACK < bed < anchor:
+            evening = min(evening, bed)
+        return evening
+
+    @callback
+    def _schedule_evening_check(self, when: datetime) -> None:
+        self._cancel_evening_check()
+
+        @callback
+        def _check(_now: datetime) -> None:
+            self._evening_unsub = None
+            self.hass.async_create_task(self._recompute_ladder())
+
+        self._evening_unsub = async_track_point_in_utc_time(self.hass, _check, when)
+
+    @callback
+    def _cancel_evening_check(self) -> None:
+        if self._evening_unsub:
+            self._evening_unsub()
+            self._evening_unsub = None
 
     def _away_since(self) -> datetime | None:
         """When the presence entities last changed (all of them say away, as is_home is False)."""

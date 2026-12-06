@@ -5,7 +5,7 @@ EVENT = "bedtime_bridge"
 
 # v0.5.2 item 11: this integration's version (the same as manifest.json) and the lowest app
 # version it needs. Each release sets them. An app that sends no version is from before 0.5.2.
-INTEGRATION_VERSION = "0.6.0"
+INTEGRATION_VERSION = "0.6.2"
 MIN_APP_VERSION = "0.5.0"
 APP_VERSION_BEFORE_CHECK = "0.5.1"
 ISSUE_APP_OUTDATED = "app_outdated"
@@ -30,6 +30,14 @@ CONF_REPLAN_ALERT = "replan_alert"
 # Leave-by backstop ladder (item 6): which shift types get one, and the calendar used to tell a
 # first day back when there's no plan.
 CONF_LADDER_SHIFT_TYPES = "ladder_shift_types"
+# v0.6.1 item 35: work shifts' backstops on or off (on by default), and appointments' own
+# before-you-leave times (off by default: they use the work shift times). The app can change
+# these, and the work shift backstop times (LADDER_SETTINGS), through MSG_BACKSTOP_SETTINGS.
+CONF_LADDER_SHIFTS_ON = "ladder_shifts_on"
+CONF_APPOINTMENT_OWN_TIMES = "appointment_own_times"
+CONF_APPOINTMENT_EARLY = "appointment_rung_early_minutes"
+CONF_APPOINTMENT_DEADLINE = "appointment_rung_deadline_minutes"
+CONF_APPOINTMENT_LATE = "appointment_rung_late_minutes"
 # Item 8: turned on instead of the stop helper when the alarms are ended before they ring.
 CONF_EARLY_HELPER = "early_wake_helper"
 CONF_CALENDAR = "calendar_entity"
@@ -132,6 +140,25 @@ def ladder_shift_types(options) -> list[str]:
         return list(DEFAULT_LADDER_SHIFT_TYPES)
     value = options.get(CONF_LADDER_SHIFT_TYPES)
     return [str(t) for t in value] if isinstance(value, list) else []
+
+
+def ladder_shifts_on(options) -> bool:
+    """v0.6.1 item 35: work shifts get backstops unless switched off (never set: on)."""
+    return options.get(CONF_LADDER_SHIFTS_ON) is not False
+
+
+def appointment_own_times(options) -> bool:
+    """v0.6.1 item 35: appointments with a place use their own times (never set: off)."""
+    return options.get(CONF_APPOINTMENT_OWN_TIMES) is True
+
+
+def appointment_minutes(options, key: str) -> int:
+    """v0.6.1 item 35: one of appointments' own times (never set, or not a number: the default)."""
+    _name, low, high, _step, default = APPOINTMENT_TIMES[key]
+    value = options.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+        return default
+    return int(value)
 DEFAULT_CALENDAR = "calendar.calendar"
 # Arrive-early buffer for the calendar leave-by until a plan has sent the app's own.
 DEFAULT_WORK_BUFFER = 10
@@ -238,6 +265,18 @@ LADDER_SETTINGS = {
     "first_day_back_minutes": ("First day back extra", 0, 60, 5, 15),
     "fallback_drive_minutes": ("Fallback drive time", 0, 120, 5, 35),
 }
+# v0.6.1 item 35: appointments' own before-you-leave times, options on Configure › Backstops,
+# (name, min, max, step, default) with the same ranges as the work shift times.
+APPOINTMENT_TIMES = {
+    CONF_APPOINTMENT_EARLY: ("Appointments early, minutes before leave-by", 10, 180, 5, 50),
+    CONF_APPOINTMENT_DEADLINE: ("Appointments deadline, minutes before leave-by", 10, 180, 5, 35),
+    CONF_APPOINTMENT_LATE: ("Appointments late, minutes before leave-by", 5, 120, 5, 20),
+}
+# The options the app may change (never keys or anything else). A save that changes only these
+# doesn't reload the integration.
+APP_BACKSTOP_OPTIONS = (CONF_LADDER_SHIFTS_ON, CONF_APPOINTMENT_OWN_TIMES, *APPOINTMENT_TIMES)
+# The work shift times the app may change: the integration's own Backstops numbers.
+APP_BACKSTOP_SETTINGS = ("rung_early_minutes", "rung_deadline_minutes", "rung_late_minutes", "first_day_back_minutes")
 
 SETTINGS = {
     "get_ready_minutes": ("Get-ready time", 0, 240, 5),
@@ -288,6 +327,8 @@ MSG_REPORT = "report"
 MSG_HEALTH = "health"
 # v0.5.3 item 48: the phone changing a setting Home Assistant owns.
 MSG_SET_SETTING = "set_setting"
+# v0.6.1 item 35: the phone changing the backstops switch and times (or asking for them).
+MSG_BACKSTOP_SETTINGS = "backstop_settings"
 # v0.5.5 item 16: the phone's answer to the check before wind-down: nothing changed since the
 # evening plan. (Something changed: it sends a new preview instead.)
 MSG_PLAN_CURRENT = "plan_current"

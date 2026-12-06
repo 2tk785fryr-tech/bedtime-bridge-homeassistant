@@ -53,6 +53,10 @@ from .const import (
     CONF_RESTART_AUTOMATIONS,
     CONF_CLEAR_TAGS,
     CONF_LADDER_SHIFT_TYPES,
+    CONF_LADDER_SHIFTS_ON,
+    CONF_APPOINTMENT_OWN_TIMES,
+    APPOINTMENT_TIMES,
+    appointment_minutes,
     CONF_SHIFT_OVERRIDE,
     CONF_SHIFT_SENSOR,
     CONF_SHIFT_TYPES,
@@ -138,6 +142,10 @@ OPTION_KEYS = [
     *SOURCE_KEYS,
     CONF_AWAKE_ON_MEANS,
     CONF_PARTNER_BED,
+    # v0.6.1 item 35.
+    CONF_LADDER_SHIFTS_ON,
+    CONF_APPOINTMENT_OWN_TIMES,
+    *APPOINTMENT_TIMES,
 ]
 
 
@@ -178,7 +186,9 @@ PAGES: dict[str, list[str]] = {
     # v0.5.5 item 18: the phone notifications to clear and wind-down's other device are phone things.
     "phone": [CONF_NOTIFY, CONF_PHONE_COMMANDS, CONF_REPLAN_ALERT, CONF_PHONE_BATTERY, CONF_PHONE_BATTERY_STATE, CONF_COMPLETE_MINUTES,
               CONF_CLEAR_TAGS, CONF_WIND_DOWN_NOTIFY],
-    "backstops": [CONF_HOUSE_BACKSTOP, CONF_OLD_RUNGS, CONF_RESTART_AUTOMATIONS, CONF_LADDER_SHIFT_TYPES],
+    # v0.6.1 item 35: the work shifts switch and appointments' own times (the app can change them).
+    "backstops": [CONF_LADDER_SHIFTS_ON, CONF_LADDER_SHIFT_TYPES, CONF_APPOINTMENT_OWN_TIMES, *APPOINTMENT_TIMES,
+                  CONF_HOUSE_BACKSTOP, CONF_OLD_RUNGS, CONF_RESTART_AUTOMATIONS],
     "keys": [CONF_APNS_KEY, CONF_APNS_KEY_ID, CONF_DRIVE_SOURCE, CONF_MAPS_KEY, CONF_MAPS_KEY_ID, CONF_TOMTOM_KEY, CONF_GOOGLE_KEY,
              CONF_GOOGLE_BUDGET],
 }
@@ -285,9 +295,18 @@ def _schema(hass: HomeAssistant, current: dict[str, Any]) -> vol.Schema:
             vol.Optional(CONF_SHIFT_SENSOR, description=suggested(CONF_SHIFT_SENSOR)): entity(["sensor"]),
             vol.Optional(CONF_WEATHER, description=suggested(CONF_WEATHER)): entity(["weather"]),
             vol.Required(CONF_SHIFT_TYPES, default=current.get(CONF_SHIFT_TYPES) or DEFAULT_SHIFT_TYPES): selector.TextSelector(),
+            # v0.6.1 item 35: off, no work shift gets backstops (appointments keep theirs).
+            vol.Required(CONF_LADDER_SHIFTS_ON, default=current.get(CONF_LADDER_SHIFTS_ON) is not False): selector.BooleanSelector(),
             vol.Optional(
                 CONF_LADDER_SHIFT_TYPES, default=ladder_shift_types(current)
             ): selector.SelectSelector(selector.SelectSelectorConfig(options=shift_names, multiple=True, custom_value=True)),
+            vol.Required(CONF_APPOINTMENT_OWN_TIMES, default=current.get(CONF_APPOINTMENT_OWN_TIMES) is True): selector.BooleanSelector(),
+            **{
+                vol.Required(key, default=appointment_minutes(current, key)): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=low, max=high, step=step, unit_of_measurement="min")
+                )
+                for key, (_name, low, high, step, _default) in APPOINTMENT_TIMES.items()
+            },
             vol.Optional(CONF_CALENDAR, description=suggested(CONF_CALENDAR)): entity(["calendar"]),
             vol.Optional(CONF_RESTART_AUTOMATIONS, description=restart_suggestion()): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["automation"], multiple=True)
@@ -392,6 +411,15 @@ def notify_errors(hass: HomeAssistant, user_input: dict[str, Any], current: dict
             errors[key] = "no_notify_service"
     return errors
 
+
+def backstop_times_errors(user_input: dict[str, Any]) -> dict[str, str]:
+    """v0.6.1 item 35: appointments' own times in order (early before deadline before late)."""
+    keys = list(APPOINTMENT_TIMES)
+    if not all(key in user_input for key in keys):
+        return {}
+    early, deadline, late = (appointment_minutes(user_input, key) for key in keys)
+    return {} if early > deadline > late else {keys[0]: "times_cross"}
+
 class BedtimeBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     # 1.2 (v0.5.4 item 35): each helper's "Bedtime Bridge makes it / Use mine" choice.
@@ -403,7 +431,7 @@ class BedtimeBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         await self.async_set_unique_id(DOMAIN)
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(reload_on_update=False)
         full = _schema(self.hass, {})
         if user_input is not None and (errors := notify_errors(self.hass, user_input)):
             return self.async_show_form(step_id="user", data_schema=self.add_suggested_values_to_schema(_subset(full, SETUP_KEYS), user_input),
@@ -458,7 +486,7 @@ class BedtimeBridgeOptionsFlow(OptionsFlow):
 
     async def _page(self, page: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         current = {**self.config_entry.options, **self._changes}
-        if user_input is not None and (errors := notify_errors(self.hass, user_input, current)):
+        if user_input is not None and (errors := notify_errors(self.hass, user_input, current) | backstop_times_errors(user_input)):
             # v0.6.0 item 36: a notify service that doesn't exist isn't saved.
             schema = _subset(_schema(self.hass, current), PAGES[page])
             return self.async_show_form(step_id=page, data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors)

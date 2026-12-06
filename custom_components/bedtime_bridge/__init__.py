@@ -99,5 +99,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: BedtimeBridgeConfigEntr
 
 
 async def _async_reload(hass: HomeAssistant, entry: BedtimeBridgeConfigEntry) -> None:
-    """Options changed (e.g. new shift types add lead-time numbers): reload."""
+    """Options changed (e.g. new shift types add lead-time numbers): reload. v0.6.1 item 35:
+    not when only the backstops switch or appointments' times changed (often from the app):
+    those are read as they're used, so nothing needs reloading."""
+    bridge = getattr(entry, "runtime_data", None)
+    if bridge is not None and hasattr(bridge, "options_changed") and not bridge.options_changed(dict(entry.options)):
+        return
     await hass.config_entries.async_reload(entry.entry_id)

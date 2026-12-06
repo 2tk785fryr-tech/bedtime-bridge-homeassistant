@@ -60,7 +60,7 @@
           "calendar_entity": "Read to tell a first day back (no shift the day before) when the phone hasn't planned.",
           "restart_automations": "When you move or cancel a morning's alarms, these automations are turned off and back on, which stops anything they're running (a reminder loop, say). Leave empty for none.",
           "clear_notification_tags": "Optional, comma-separated: the tags of your own phone notifications (from your automations) to clear when a morning's alarms move or are cancelled, and at bedtime (e.g. bedtime_nudge). The backstop's own is always cleared. In Low Power Mode each clear is sent again once the phone is reachable.",
-          "house_backstop_source": "What the wake deadline backstop fires on: Bedtime Bridge's backstops, or your own sensors (for setups from before Bedtime Bridge's backstops). The app shows those times.",
+          "house_backstop_source": "What the wake deadline backstop fires on: Bedtime Bridge's backstops, or your own sensors (for setups from before Bedtime Bridge's backstops). The app shows those times. Your own sensors don't follow the Backstops for work shifts switch.",
           "old_rung_sensors": "Your own template's early, deadline and late timestamp sensors, in that order (for setups from before Bedtime Bridge's backstops).",
           "notify_service": "e.g. notify.mobile_app_your_phone. Used for the re-plan notification and phone commands.",
           "replan_alert": "If the shift override or your next shift changes after you planned (and before you wake), send a notification with an Update alarms button.",
@@ -250,13 +250,21 @@
           "house_backstop_source": "House backstop reads",
           "old_rung_sensors": "Old template's rung sensors",
           "restart_automations": "Restart when a morning changes",
-          "ladder_shift_types": "Leave-by backstops for these shift types"
+          "ladder_shift_types": "Leave-by backstops for these shift types",
+          "ladder_shifts_on": "Backstops for work shifts",
+          "appointment_own_times": "Use different times for appointments",
+          "appointment_rung_early_minutes": "Appointments: early, minutes before leave-by",
+          "appointment_rung_deadline_minutes": "Appointments: deadline, minutes before leave-by",
+          "appointment_rung_late_minutes": "Appointments: late, minutes before leave-by"
         },
         "data_description": {
-          "house_backstop_source": "What the wake deadline backstop fires on: Bedtime Bridge's backstops, or your own sensors (for setups from before Bedtime Bridge's backstops). The app shows those times.",
+          "house_backstop_source": "What the wake deadline backstop fires on: Bedtime Bridge's backstops, or your own sensors (for setups from before Bedtime Bridge's backstops). The app shows those times. Your own sensors don't follow the Backstops for work shifts switch.",
           "old_rung_sensors": "Your own template's early, deadline and late timestamp sensors, in that order (for setups from before Bedtime Bridge's backstops).",
           "restart_automations": "When you move or cancel a morning's alarms, these automations are turned off and back on, which stops anything they're running (a reminder loop, say). Leave empty for none.",
-          "ladder_shift_types": "Shift mornings that get the leave-by backstops (early, deadline, late before leave-by). Appointments with a location always get one."
+          "ladder_shift_types": "Shift mornings that get the leave-by backstops (early, deadline, late before leave-by), while Backstops for work shifts is on.",
+          "ladder_shifts_on": "Off: no work shift gets backstops. Appointments and alarms you set yourself keep their own switches in the app. The app's Settings › Backstops can change this too.",
+          "appointment_own_times": "Off: appointments with a place use the work shift times (the Backstops numbers on the device page). On: they use the three times below.",
+          "appointment_rung_early_minutes": "Only used when Use different times for appointments is on. Early comes before deadline, and deadline before late."
         }
       },
       "keys": {
@@ -284,7 +292,8 @@
       }
     },
     "error": {
-      "no_notify_service": "Home Assistant has no notify action by that name. Write it in full, such as notify.mobile_app_your_iphone (find it under Tools → Actions)."
+      "no_notify_service": "Home Assistant has no notify action by that name. Write it in full, such as notify.mobile_app_your_iphone (find it under Tools → Actions).",
+      "times_cross": "Early has to be more minutes before leave-by than deadline, and deadline more than late."
     }
   },
   "selector": {
@@ -380,6 +389,8 @@
           "idle_uncovered": "Off (no backstops for this shift)",
           "idle_no_shift": "Off (no shift)",
           "idle_own_off": "Off (your own alarm)",
+          "idle_appointment_off": "Off (switched off for this appointment)",
+          "idle_shifts_off": "Off (switched off for work shifts)",
           "idle_remote": "Off (remote shift)",
           "idle_duty": "Off (after duty, at work)",
           "idle_away": "Off (away from home)",

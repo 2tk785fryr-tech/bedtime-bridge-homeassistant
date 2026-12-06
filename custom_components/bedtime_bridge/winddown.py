@@ -386,6 +386,15 @@ class WindDown:
             s.update(status="off", wind_down=None, go_to_bed=times.go_to_bed.isoformat(), bed_notified=True, reminders_stopped=True)
             self._reschedule()
             return
+        if status in ("off", "scheduled") and (s.get("bedtime_ran") or self._bedtime_ran_recently()
+                                               or (status == "off" and s.get("went_to_bed"))):
+            # v0.6.1 item 36: Bedtime already ran tonight (or you're in bed) when the alarms arrive on
+            # the same night, after wind-down was off (a day off, then an appointment's alarms):
+            # straight to Bedtime. No wind-down, no go to bed notification, no reminders.
+            s.update(status="bedtime", wind_down=None, go_to_bed=times.go_to_bed.isoformat(), bed_notified=True,
+                     bedtime_ran=bool(s.get("bedtime_ran") or self._bedtime_ran_recently()))
+            self._reschedule()
+            return
         if status in ("off", "scheduled"):
             s["status"] = "scheduled"
             # v0.5.1 item 16: wind-down's time already past when the plan arrives: it doesn't
@@ -824,6 +833,11 @@ class WindDown:
         s = self.s
         self.bridge.state.pop("bedtime_ran_at", None)
         if s.get("status") != "bedtime" or self._t("go_to_bed") is None:
+            # v0.6.1 item 44a: a night without wind-down (off) still forgets that Bedtime ran, so
+            # alarms that arrive later tonight bring wind-down's reminders back instead of going
+            # straight to Bedtime (item 36).
+            s["bedtime_ran"] = False
+            s["reminders_stopped"] = False
             return
         s["bedtime_ran"] = False
         s["reminders_stopped"] = False

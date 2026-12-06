@@ -26,6 +26,10 @@ STATUS_UNCOVERED = "idle_uncovered"
 STATUS_NO_SHIFT = "idle_no_shift"
 # Your own alarm on a day off or leave, with its backstops switched off (v0.4.1 item 14).
 STATUS_OWN_OFF = "idle_own_off"
+# v0.6.1 item 17: an appointment with its backstops switched off.
+STATUS_APPOINTMENT_OFF = "idle_appointment_off"
+# v0.6.1 item 35: work shifts' backstops switched off (Configure › Backstops, or the app).
+STATUS_SHIFTS_OFF = "idle_shifts_off"
 # v0.4.11 item 10: a remote day with no gap between the last alarm and the start.
 STATUS_REMOTE = "idle_remote"
 # v0.4.11 item 75: the morning after a duty night, already at work.
@@ -133,6 +137,24 @@ def own_times(last_alarm: datetime, offsets: dict[str, Any] | None, custom: dict
     if not 0 <= minutes["early"] < minutes["deadline"] < minutes["late"]:
         minutes = DEFAULT_OWN_OFFSETS
     return {rung: last_alarm + timedelta(minutes=minutes[rung]) for rung in RUNGS}
+
+
+def before_start(times: dict[str, datetime], start: datetime, after: datetime | None) -> dict[str, datetime]:
+    """v0.6.1 review: an appointment's fixed rungs, each at most a minute before its start. A rung
+    that then isn't after `after` (the last alarm) is left out. Rungs that land on the same minute
+    become one: the later rung, so the strongest one still comes."""
+    limit = start - timedelta(minutes=1)
+    out: dict[str, datetime] = {}
+    for rung in RUNGS:
+        if rung not in times:
+            continue
+        when = min(times[rung], limit)
+        if after is not None and when <= after:
+            continue
+        for earlier in [r for r, t in out.items() if t == when]:
+            del out[earlier]
+        out[rung] = when
+    return out
 
 
 def not_in_past(times: dict[str, datetime], now: datetime) -> dict[str, datetime]:
