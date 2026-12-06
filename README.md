@@ -17,7 +17,7 @@ blueprints you can import with one tap.
 **New with app 0.6.0 (integration 0.6.0):** the backstops work with My week and rotations too,
 not only a work calendar. When Home Assistant gets drive times from Google (**Drive times from**),
 the phone no longer asks Google for the same morning, and a daily limit under **Configure → Keys**
-keeps the requests down. Work trips, leave and days off kept in the app turn the backstops off
+keeps the requests down. Work trips, vacations and days off kept in the app turn the backstops off
 for those days, and with your presence set under **Configure**, the backstops stay off while
 you're away from home (after 30 minutes away, and not on a night whose bedtime started at home).
 Use a `person` entity or a GPS tracker for presence, not a Wi-Fi or router tracker, which can mark
