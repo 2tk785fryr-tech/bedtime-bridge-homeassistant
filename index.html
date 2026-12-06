@@ -161,6 +161,9 @@ ul.ticks.minus li::before { content: "–"; color: var(--faint); }
   content: ""; position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
   width: 92px; height: 26px; border-radius: 20px; background: #000;
 }
+.phone .screen.shot { padding: 0; background: #0B1026; }
+.phone .screen.shot::before { display: none; }
+.phone .screen.shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .phone.tilt-l { transform: rotate(-6deg) translateY(28px); }
 .phone.tilt-r { transform: rotate(5deg); }
 @media (max-width: 620px) { .phone { width: 210px; } .phone.tilt-l { display: none; } .phone.tilt-r { transform: none; } }
@@ -438,7 +441,8 @@ nav.top.scrolled { background: rgba(11,16,38,.92); box-shadow: 0 8px 30px rgba(0
       <div class="card"><div class="ico" style="margin:0 auto 14px">⌂</div><h3>The integration</h3><p>Sets the alarms at bedtime and turns its own switches on and off as you snooze, stop, nap and wind down.</p></div>
       <div class="card"><div class="ico" style="margin:0 auto 14px">💡</div><h3>Your automations</h3><p>React to those helpers with your lights, curtains and speakers, using the blueprints below.</p></div>
     </div>
-    <div class="card hl" style="margin-top:20px"><span class="tag good">New · 0.6.0</span><p>With app 0.6.0, the backstops work with My week and rotations too, not only a work calendar. They stay off on days off and Skip until days kept in the app (a duty still wins), and once you've been away from home for half an hour. Waiting on you turns off after you stop a snoozed alarm, and the entities now say Backstops. When Home Assistant gets drive times from Google (<b>Drive times from</b>), the phone no longer asks Google for the same morning, and a daily limit under <b>Configure → Keys</b> keeps the requests down. Also new: a <b>Waiting on you</b> sensor for your automations, and Reset no longer brings back backstops that already passed. Update the integration from the Marketplace.</p></div>
+    <div class="card hl" style="margin-top:20px"><span class="tag good">New · 0.6.2</span><p>With app 0.6.1, appointments get backstops too: before you leave for one with a place, and after your last alarm for one at home or with no place, with a switch on each event. Backstops for work shifts can be switched off, appointments can have their own times, and the app's <b>Settings → Backstops</b> changes them right here in Home Assistant, so both always show the same. Notifications say the time where you are, even in another time zone. Being at work no longer turns off tomorrow's backstops: being away only counts from the evening, and coming home arms them again. And wind-down no longer starts after you've already gone to bed. Update the integration from the Marketplace.</p></div>
+    <div class="card" style="margin-top:12px"><span class="tag">Since 0.6.0</span><p>The backstops work with My week and rotations too, not only a work calendar. They stay off on days off and Skip until days kept in the app (a duty still wins). When Home Assistant gets drive times from Google (<b>Drive times from</b>), the phone no longer asks Google for the same morning, and a daily limit under <b>Configure → Keys</b> keeps the requests down. A <b>Waiting on you</b> sensor is there for your automations.</p></div>
   </div>
 </section>
 
@@ -502,7 +506,7 @@ nav.top.scrolled { background: rgba(11,16,38,.92); box-shadow: 0 8px 30px rgba(0
 <section class="alt" id="briefings">
   <div class="wrap">
     <div class="center" style="margin-bottom:28px">
-      <span class="eyebrow">Since 0.4.12 · latest 0.6.0</span>
+      <span class="eyebrow">Since 0.4.12 · latest 0.6.2</span>
       <h2>Briefings for your speakers.</h2>
       <p class="lead">The morning and bedtime briefings land on the <code>sensor.bedtime_bridge_briefing</code> sensor and the <code>morning_briefing</code> and <code>bedtime_briefing</code> events. Speak them from your own automation (trigger on the event), and skip home speakers when <code>away</code> is true.</p>
     </div>
@@ -543,7 +547,8 @@ nav.top.scrolled { background: rgba(11,16,38,.92); box-shadow: 0 8px 30px rgba(0
         <h2>Three quick checks</h2>
         <ul class="ticks">
           <li><b>Devices &amp; services → Bedtime Bridge</b> shows its sensors: next alarm, last plan, backstop times, snoozing, and Waiting on you (on while an alarm is ringing, snoozed or not answered).</li>
-          <li>The app's <b>Settings → Home Assistant</b> (Smart home › Home Assistant when grouped) says <b>Connected</b>.</li>
+          <li>The app's <b>Settings → Backstops</b> shows the same backstop times as <b>Configure → Backstops</b>.</li>
+          <li>The app's <b>Settings → Home Assistant</b> (Smart home → Home Assistant when grouped) says <b>Connected</b>.</li>
           <li>Tap <b>Set alarms</b> in the app: the last plan sensor updates. (<b>Preview tomorrow</b> only shows a plan; it sets nothing.)</li>
         </ul>
       </div>
@@ -553,6 +558,7 @@ nav.top.scrolled { background: rgba(11,16,38,.92); box-shadow: 0 8px 30px rgba(0
         <div style="display:grid;gap:12px">
           <div class="card"><h3>“Not connected”</h3><p>Check Home Assistant is reachable from your phone (try the Companion app), then pair again.</p></div>
           <div class="card"><h3>Alarms weren't set at bedtime</h3><p>The missing plan blueprint warns you. Check the integration's last plan sensor.</p></div>
+          <div class="card"><h3>The backstop didn't run</h3><p>Its status sensor must read <code>armed</code>; its reason says why not. <code>idle_shifts_off</code>: switched off for work shifts. <code>idle_appointment_off</code>: switched off for that appointment. <code>idle_away</code>: away from home for the evening.</p></div>
           <div class="card"><h3>A switch never turns on</h3><p>Check the helper's choice under Configure: with Use mine and nothing picked, it isn't used.</p></div>
           <div class="card"><h3>Moving from an older install</h3><p>No need to set it up again: add this repository, remove the old Bedtime Bridge entry, download from here, restart. Your pairing and settings stay.</p></div>
         </div>
