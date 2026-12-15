@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -31,7 +32,7 @@ from . import briefing as brf
 from . import reports, timefmt, weekly
 from .awake import NoAlarmMorning
 from .clears import OwedClears
-from .liveactivity import LiveActivities
+from .liveactivity import LiveActivities, morning_get_ready
 from .pending import BedtimePending
 from .winddown import WindDown
 from .const import (
@@ -173,6 +174,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# v0.6.2 item 18: how long after the get-ready time and leave-by their pushes go.
+MORNING_MARK_DELAY = timedelta(seconds=5)
+
 STORAGE_VERSION = 1
 
 # Plan fields copied from the app's "planned" message into the state.
@@ -274,6 +278,11 @@ REPLY_MEMORY = 50
 GOOD_MORNING_RESENDS = (timedelta(minutes=2), timedelta(minutes=5))
 # Event fired when one wasn't answered.
 EVENT_ALARM_UNANSWERED = "alarm_unanswered"
+# v0.6.2 item 16b: iOS can end its own alarm service as idle and not start it again for the next
+# alarm. This long after a ring with no answer yet, a silent push wakes the app, whose read of its
+# alarms starts that service again (it then rings what's overdue). The app changes nothing.
+WAKE_CHECK_AFTER = timedelta(minutes=1)
+WAKE_CHECK_SIGNAL = "alarm_check"
 
 
 def _command_tag(message: str) -> str:
@@ -282,6 +291,8 @@ def _command_tag(message: str) -> str:
 
 def _time(value: Any) -> datetime | None:
     """A time with its offset; v0.5.3 item 8: one without (or unreadable) counts as none."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
     if not isinstance(value, str):
         return None
     try:
@@ -360,6 +371,7 @@ class BedtimeBridge:
         self.settings: dict[str, int | None] = {}
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._bed_unsubs: dict[str, list[Callable[[], None]]] = {}
+        self._bed_timers: dict[str, Callable[[], None]] = {}
         # When you got back into bed, per kind, carried across the sensor's short dropouts.
         self._in_bed_since: dict[str, datetime] = {}
         # Command pushes still showing on the phone, cleared once the shortcut has run.
@@ -390,6 +402,8 @@ class BedtimeBridge:
         self._maps: dtm.AppleMaps | None = None
         # RUN_MORNING_UPDATE timers for the morning Live Activity (v0.4.3 item 14).
         self._morning_unsubs: list[Callable[[], None]] = []
+        # v0.6.2 item 18: the pushes just after the get-ready time and leave-by.
+        self._mark_unsubs: list[Callable[[], None]] = []
         # The weekly summary's timer (v0.4.3 item 15).
         self._weekly_unsub: Callable[[], None] | None = None
         # v0.5.2 item 3: a check 10 minutes after each alarm, for an alarm nobody answered.
@@ -476,7 +490,7 @@ class BedtimeBridge:
         self.settings = stored.get("settings", {})
         timefmt.set_24h(bool(self.state.get("clock_24h")))
         # v0.6.1 item 24: the phone's time zone, kept with the plan.
-        timefmt.set_time_zone(self.state.get("time_zone"))
+        await timefmt.async_set_time_zone(self.state.get("time_zone"))
 
     @callback
     def async_start(self) -> None:
@@ -602,7 +616,7 @@ class BedtimeBridge:
                     error = f"{key} must be on or off"
             elif key in APP_BACKSTOP_SETTINGS or key in APPOINTMENT_TIMES:
                 _name, low, high, step, _default = LADDER_SETTINGS.get(key) or APPOINTMENT_TIMES[key]
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) != value:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)) or int(value) != value:
                     error = f"{key} must be a whole number of minutes"
                 elif not low <= value <= high:
                     error = f"{key} must be between {low} and {high}"
@@ -671,20 +685,26 @@ class BedtimeBridge:
 
     def _adopt_app_settings(self, app_settings: dict[str, Any]) -> None:
         """First plan seeds the HA numbers from the phone; after that HA wins."""
+        if not isinstance(app_settings, dict):
+            return
         for key in SETTINGS:
-            if self.settings.get(key) is None and isinstance(app_settings.get(key), int):
-                self.settings[key] = app_settings[key]
-        for name, minutes in (app_settings.get("shift_lead_minutes") or {}).items():
-            key = f"{SHIFT_LEAD_PREFIX}{name}"
-            if self.settings.get(key) is None and isinstance(minutes, int):
-                self.settings[key] = minutes
+            val = app_settings.get(key)
+            if self.settings.get(key) is None and isinstance(val, int) and not isinstance(val, bool):
+                self.settings[key] = val
+        shift_leads = app_settings.get("shift_lead_minutes")
+        if isinstance(shift_leads, dict):
+            for name, minutes in shift_leads.items():
+                key = f"{SHIFT_LEAD_PREFIX}{name}"
+                if self.settings.get(key) is None and isinstance(minutes, int) and not isinstance(minutes, bool):
+                    self.settings[key] = minutes
 
     # MARK: Messages from the app
 
     async def async_handle(self, message: dict[str, Any]) -> dict[str, Any]:
         """Handle one webhook message; the returned dict is sent back as JSON."""
         kind = message.get("type")
-        data = message.get("data") or {}
+        raw_data = message.get("data")
+        data = raw_data if isinstance(raw_data, dict) else {}
         handler = {
             MSG_CONTEXT: self._context,
             MSG_FORECAST: self._forecast,
@@ -781,10 +801,11 @@ class BedtimeBridge:
         # v0.6.1 item 24: the phone's time zone ("America/Los_Angeles"), sent like the clock style,
         # so notifications say the time where the phone is. Names Home Assistant doesn't know are
         # left out (and older apps don't send one): times then read in Home Assistant's zone.
-        if timefmt.valid_zone(data.get("time_zone")) and data["time_zone"] != self.state.get("time_zone"):
-            self.state["time_zone"] = data["time_zone"]
-            timefmt.set_time_zone(data["time_zone"])
-            self._changed()
+        tz_name = data.get("time_zone")
+        if isinstance(tz_name, str) and tz_name and tz_name != self.state.get("time_zone"):
+            if await timefmt.async_set_time_zone(tz_name):
+                self.state["time_zone"] = tz_name
+                self._changed()
         if isinstance(data.get("notification_levels"), dict):
             self.state["notification_levels"] = {
                 k: v for k, v in data["notification_levels"].items() if v in ("normal", "time_sensitive", "critical")
@@ -831,7 +852,9 @@ class BedtimeBridge:
             if self.live.configured:
                 await self.live.end_morning()
         elif kind == MSG_LEAVE_BY and self.live.configured and self.state.get("morning_updates_until"):
-            # A new leave-by from a drive re-check: the countdown follows.
+            # A new leave-by from a drive re-check: the countdown follows (v0.6.2 item 18: and the
+            # pushes at the get-ready time and leave-by move with it).
+            self.schedule_morning_marks()
             await self.live.morning()
         # v0.5.2 item 3: a snooze or stop answers the alarms rung so far; the checks follow the times.
         if kind in (MSG_SNOOZED, MSG_STOPPED) and not data.get("test") and not data.get("moved"):
@@ -934,14 +957,14 @@ class BedtimeBridge:
         """v0.5.3 item 48: the phone changed a setting this integration owns: it's set here, and
         the reply carries the settings as they now are."""
         key, value = data.get("key"), data.get("value")
-        if not isinstance(key, str) or isinstance(value, bool) or not isinstance(value, (int, float)):
+        if not isinstance(key, str) or isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
             return {"setting_error": "A setting needs a name and a number"}
         if key in SETTINGS:
             _, low, high, _step = SETTINGS[key]
         elif key in LADDER_SETTINGS:
             _, low, high, _step, _default = LADDER_SETTINGS[key]
-        elif key.startswith(SHIFT_LEAD_PREFIX) and key in self.settings:
-            low, high = 0, 600
+        elif key.startswith(SHIFT_LEAD_PREFIX) and (key in self.settings or key in self.setting_keys()):
+            low, high = 0, 300
         else:
             return {"setting_error": f"{key} isn't set in Home Assistant"}
         if not low <= value <= high:
@@ -1060,7 +1083,7 @@ class BedtimeBridge:
     @callback
     def _schedule_morning_updates(self) -> None:
         """After the last alarm's stop on a leave-by morning: RUN_MORNING_UPDATE every hour until 15 min
-        after leave-by, while home."""
+        after leave-by, while home, and once at leave-by (v0.6.2 item 18)."""
         until = _time(self.state.get("morning_updates_until"))
         if self._morning_unsubs and until is not None and until > dt_util.utcnow():
             return
@@ -1078,6 +1101,25 @@ class BedtimeBridge:
             when += timedelta(hours=1)
         # The last one ends it.
         self._morning_unsubs.append(async_track_point_in_utc_time(self.hass, self._morning_update_due, end))
+        self.schedule_morning_marks()
+
+    @callback
+    def schedule_morning_marks(self) -> None:
+        """v0.6.2 item 18: one push just after the get-ready time (the card turns to Leave in) and
+        one just after leave-by (Past leave time): iOS doesn't redraw a card at its stale date on
+        its own. Set again for a new get-ready length or a new leave-by; a few seconds late, so a
+        phone clock a little behind never draws "0 minutes" and stays there."""
+        for unsub in self._mark_unsubs:
+            unsub()
+        self._mark_unsubs = []
+        leave_by = _time(self.state.get("leave_by"))
+        if leave_by is None or not self.state.get("morning_updates_until"):
+            return
+        now = dt_util.utcnow()
+        ready = morning_get_ready(self.live.s.get("morning_content") or {}, leave_by)
+        for mark in (ready, leave_by):
+            if mark is not None and mark > now:
+                self._mark_unsubs.append(async_track_point_in_utc_time(self.hass, self._morning_update_due, mark + MORNING_MARK_DELAY))
 
     @callback
     def _cancel_morning_updates(self) -> None:
@@ -1085,6 +1127,9 @@ class BedtimeBridge:
             unsub()
         self._morning_unsubs = []
         self.state["morning_updates_until"] = None
+        for unsub in self._mark_unsubs:
+            unsub()
+        self._mark_unsubs = []
 
     @callback
     def _morning_update_due(self, _now: datetime) -> None:
@@ -2576,9 +2621,13 @@ class BedtimeBridge:
             empty_at = bed.last_changed + timedelta(seconds=BED_EMPTY_SECONDS)
             if now >= empty_at:
                 self._in_bed_since.pop(kind, None)
+                if prior := self._bed_timers.pop(kind, None):
+                    prior()
             elif kind in self._in_bed_since:
-                self._bed_unsubs.setdefault(kind, []).append(
-                    async_track_point_in_utc_time(self.hass, callback(lambda _now: self._bed_check(kind)), empty_at)
+                if prior := self._bed_timers.pop(kind, None):
+                    prior()
+                self._bed_timers[kind] = async_track_point_in_utc_time(
+                    self.hass, callback(lambda _now: self._bed_check(kind)), empty_at
                 )
             return
         started = self._in_bed_since.setdefault(kind, max(bed.last_changed, since))
@@ -2590,8 +2639,10 @@ class BedtimeBridge:
             self._end_bed(kind)
             self.hass.async_create_task(self._back_in_bed(kind))
             return
-        self._bed_unsubs.setdefault(kind, []).append(
-            async_call_later(self.hass, delay - in_bed_for, callback(lambda _now: self._bed_check(kind)))
+        if prior := self._bed_timers.pop(kind, None):
+            prior()
+        self._bed_timers[kind] = async_call_later(
+            self.hass, delay - in_bed_for, callback(lambda _now: self._bed_check(kind))
         )
 
     async def _back_in_bed(self, kind: str) -> None:
@@ -2611,6 +2662,8 @@ class BedtimeBridge:
     @callback
     def _cancel_bed(self, kind: str) -> None:
         self._in_bed_since.pop(kind, None)
+        if prior := self._bed_timers.pop(kind, None):
+            prior()
         for unsub in self._bed_unsubs.pop(kind, []):
             unsub()
 
@@ -2669,6 +2722,10 @@ class BedtimeBridge:
             return
         now = dt_util.utcnow()
         for alarm in self._watched_alarms():
+            # v0.6.2 item 16b: the wake push first (no catch-up: after a restart it's too late to help).
+            if (check := alarm + WAKE_CHECK_AFTER) > now:
+                self._unanswered_unsubs.append(async_track_point_in_utc_time(
+                    self.hass, callback(lambda _now, alarm=alarm: self.hass.async_create_task(self._wake_check_due(alarm))), check))
             due = alarm + UNANSWERED_AFTER
             if due <= now:
                 # v0.5.3 item 7: a check that came due while Home Assistant was down (within the
@@ -2678,6 +2735,23 @@ class BedtimeBridge:
                 continue
             self._unanswered_unsubs.append(async_track_point_in_utc_time(
                 self.hass, callback(lambda _now, alarm=alarm: self.hass.async_create_task(self._unanswered_due(alarm))), due))
+
+    async def _wake_check_due(self, alarm: datetime, retry: bool = False) -> None:
+        """v0.6.2 item 16b: still watched and not answered a minute after its ring: one silent
+        push, so the app reads its alarms and iOS's alarm service is running. Once per ring."""
+        if not any(abs((t - alarm).total_seconds()) < 60 for t in self._watched_alarms()):
+            return
+        if self._answered(alarm):
+            return
+        sent = list(self.state.get("wake_checks") or [])
+        if alarm.isoformat() in sent:
+            return
+        # Fable review (8 Dec): noted only once it went out, so a failed send is tried again 30 s on.
+        if await self.live.silent(WAKE_CHECK_SIGNAL):
+            self.state["wake_checks"] = [*sent[-19:], alarm.isoformat()]
+        elif not retry:
+            self._unanswered_unsubs.append(async_call_later(
+                self.hass, 30, callback(lambda _now: self.hass.async_create_task(self._wake_check_due(alarm, retry=True)))))
 
     async def _unanswered_due(self, alarm: datetime) -> None:
         """Still set, and no snooze or stop since it rang: the snooze helper runs (lights up,
@@ -2832,6 +2906,7 @@ class BedtimeBridge:
         # The phone's leave-time backup can go (v0.4.7 item 2).
         await self.live.leave_checked()
         if self.live.configured and self.state.get("morning_updates_until"):
+            self.schedule_morning_marks()  # v0.6.2 item 18
             await self.live.morning()
         return True
 

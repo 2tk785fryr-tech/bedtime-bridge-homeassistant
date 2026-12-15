@@ -33,6 +33,7 @@ from .const import (
     CONF_SHIFT_SENSOR,
     CONF_WIND_DOWN_HELPER,
     CONF_WIND_DOWN_NOTIFY,
+    HOME_STATES,
     SHIFT_LEAD_PREFIX,
     WIND_DOWN_ACTION_CANCEL,
     WIND_DOWN_ACTION_LATER,
@@ -83,7 +84,10 @@ PLAN_CHECK_SIGNAL = "plan_check"
 
 def _aware(value: object) -> datetime | None:
     """v0.6.0 item 27: a time from the app, with its offset (one without is taken as local)."""
-    parsed = dt_util.parse_datetime(str(value or ""))
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = dt_util.parse_datetime(str(value or ""))
     if parsed is None:
         return None
     return parsed if parsed.tzinfo else dt_util.as_utc(parsed.replace(tzinfo=dt_util.get_default_time_zone()))
@@ -549,7 +553,7 @@ class WindDown:
                     return dt_util.as_utc(wake), kind
             return None
         sensor = self.hass.states.get(self._option(CONF_SHIFT_SENSOR) or "")
-        start = dt_util.parse_datetime(sensor.attributes.get("next_shift_start") or "") if sensor else None
+        start = _aware(sensor.attributes.get("next_shift_start")) if sensor else None
         if start is None or not now < start < now + timedelta(hours=36):
             return None
         kind = sensor.attributes.get("next_shift_type") or "Days"
@@ -578,6 +582,7 @@ class WindDown:
         if start is None:
             return None
         first, every, stop = (int(cfg[k]) for k in ("reminder_first_minutes", "reminder_every_minutes", "reminder_stop_minutes"))
+        every = max(5, every)
         sent = int(s.get("reminders_sent") or 0)
         when = start + timedelta(minutes=first + every * sent)
         # Missed slots (a restart) are skipped, not sent in a burst.
@@ -920,7 +925,8 @@ class WindDown:
     def _presence_changed(self, event: Event) -> None:
         new, old = event.data.get("new_state"), event.data.get("old_state")
         # v0.4.11 item 12: only arriving counts, never a location update while already home.
-        if new is None or new.state != "home" or old is None or old.state in ("home", "unknown", "unavailable"):
+        # v0.6.2 item 15a.7: accept any HOME_STATES ("home" or "on" for binary sensors).
+        if new is None or new.state not in HOME_STATES or old is None or old.state in HOME_STATES or old.state in ("unknown", "unavailable"):
             return
         s = self.s
         wind = self._t("wind_down")

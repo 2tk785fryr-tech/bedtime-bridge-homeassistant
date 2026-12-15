@@ -36,6 +36,21 @@ def set_time_zone(name: str | None) -> None:
     _zone, _zone_name = zone, (name if zone is not None else None)
 
 
+async def async_set_time_zone(name: object) -> bool:
+    """v0.6.2 item 15b.11: non-blocking time-zone lookup for the HA event loop."""
+    global _zone, _zone_name
+    if name is None:
+        _zone, _zone_name = None, None
+        return False
+    if not isinstance(name, str) or not name:
+        return False
+    zone = await dt_util.async_get_time_zone(name)
+    if zone is None:
+        return False
+    _zone, _zone_name = zone, name
+    return True
+
+
 def time_zone() -> str | None:
     return _zone_name
 

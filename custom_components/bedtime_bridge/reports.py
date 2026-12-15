@@ -11,6 +11,7 @@ from datetime import timedelta
 import json
 import logging
 from pathlib import Path
+import threading
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from .bridge import BedtimeBridge
 
 _LOGGER = logging.getLogger(__name__)
+_FILE_LOCK = threading.Lock()
 
 FOLDER = "bedtime_bridge_reports"
 FILE = "reports.jsonl"
@@ -31,15 +33,16 @@ _NIGHT_TURNS = timedelta(hours=12)
 
 def _append(folder: Path, line: str, screenshot: bytes | None, name: str) -> None:
     """In the executor: adds the line, drops the oldest past KEEP, saves the screenshot."""
-    folder.mkdir(exist_ok=True)
-    path = folder / FILE
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    lines.append(line)
-    path.write_text("\n".join(lines[-KEEP:]) + "\n", encoding="utf-8")
-    if screenshot:
-        (folder / f"{name}.png").write_bytes(screenshot)
-        for old in sorted(folder.glob("*.png"))[:-KEEP_SCREENSHOTS]:
-            old.unlink(missing_ok=True)
+    with _FILE_LOCK:
+        folder.mkdir(exist_ok=True)
+        path = folder / FILE
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines.append(line)
+        path.write_text("\n".join(lines[-KEEP:]) + "\n", encoding="utf-8")
+        if screenshot:
+            (folder / f"{name}.png").write_bytes(screenshot)
+            for old in sorted(folder.glob("*.png"))[:-KEEP_SCREENSHOTS]:
+                old.unlink(missing_ok=True)
 
 
 def _matches(report: dict[str, Any], report_id: str | None, time: str | None) -> bool:
@@ -54,31 +57,32 @@ def _matches(report: dict[str, Any], report_id: str | None, time: str | None) ->
 def _rewrite(folder: Path, report_id: str | None, time: str | None, note: str | None, edited: str) -> bool:
     """In the executor: replaces the matching report's note (note given) or removes it and its
     screenshot (note None). Whether one matched."""
-    path = folder / FILE
-    if not path.exists():
-        return False
-    kept: list[str] = []
-    found = False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            report = json.loads(line)
-        except ValueError:
-            kept.append(line)
-            continue
-        if found or not isinstance(report, dict) or not _matches(report, report_id, time):
-            kept.append(line)
-            continue
-        found = True
-        if note is None:
-            if shot := report.get("screenshot_file"):
-                (folder / Path(shot).name).unlink(missing_ok=True)
-            continue
-        report["note"] = note
-        report["edited"] = edited
-        kept.append(json.dumps(report, default=str, ensure_ascii=False))
-    if found:
-        path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
-    return found
+    with _FILE_LOCK:
+        path = folder / FILE
+        if not path.exists():
+            return False
+        kept: list[str] = []
+        found = False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                report = json.loads(line)
+            except ValueError:
+                kept.append(line)
+                continue
+            if found or not isinstance(report, dict) or not _matches(report, report_id, time):
+                kept.append(line)
+                continue
+            found = True
+            if note is None:
+                if shot := report.get("screenshot_file"):
+                    (folder / Path(shot).name).unlink(missing_ok=True)
+                continue
+            report["note"] = note
+            report["edited"] = edited
+            kept.append(json.dumps(report, default=str, ensure_ascii=False))
+        if found:
+            path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+        return found
 
 
 async def change(bridge: BedtimeBridge, data: dict[str, Any]) -> dict[str, Any]:
@@ -110,7 +114,7 @@ async def save(bridge: BedtimeBridge, report: dict[str, Any]) -> dict[str, Any]:
     now = dt_util.utcnow()
     report.setdefault("time", now.isoformat())
     report.setdefault("received", now.isoformat())
-    name = dt_util.as_local(now).strftime("%Y-%m-%d_%H%M%S")
+    name = dt_util.as_local(now).strftime("%Y-%m-%d_%H%M%S_%f")
     screenshot = None
     if isinstance(report.get("screenshot"), str):
         try:

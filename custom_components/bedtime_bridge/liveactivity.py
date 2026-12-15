@@ -53,6 +53,33 @@ def content_state(kind: str, **fields: datetime | int | str | None) -> dict[str,
     return state
 
 
+def get_ready_at(value: Any, leave_by: datetime) -> datetime | None:
+    """v0.6.2 item 18: a get-ready time (``get_ready_at``) when it belongs to this leave-by: before
+    it and within 12 hours. None for none, a time with no zone, or yesterday's."""
+    ready = dt_util.parse_datetime(value) if isinstance(value, str) and value else None
+    if ready is None or ready.tzinfo is None or not leave_by - timedelta(hours=12) < ready < leave_by:
+        return None
+    return ready
+
+
+def morning_get_ready(content: dict[str, Any], leave_by: datetime) -> datetime | None:
+    """v0.6.2 item 18: this morning's get-ready time. From the length the app sent
+    (``get_ready_minutes``), so it follows a leave-by Home Assistant moved; an app that sends only
+    ``get_ready_at`` uses that. None with Just leave, Show time to leave, or an older app."""
+    if "get_ready_minutes" in content:
+        minutes = content.get("get_ready_minutes")
+        if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 12 * 60:
+            return leave_by - timedelta(minutes=minutes)
+        return None
+    return get_ready_at(content.get("get_ready_at"), leave_by)
+
+
+def morning_stale(ready: datetime | None, leave_by: datetime, now: datetime) -> datetime:
+    """v0.6.2 item 18: the morning card's stale date: the get-ready time while it's ahead,
+    otherwise leave-by. The pushes at the get-ready time and at leave-by do the redrawing."""
+    return ready if ready is not None and ready > now else leave_by
+
+
 def payload(event: str, state: dict[str, Any], now: datetime, *, stale: datetime | None = None,
             dismissal: datetime | None = None, title: str | None = None, alert: dict[str, str] | None = None) -> dict[str, Any]:
     aps: dict[str, Any] = {"timestamp": int(now.timestamp()), "event": event, "content-state": state}
@@ -142,8 +169,11 @@ class ApnsClient:
         import jwt  # noqa: PLC0415 (PyJWT ships with Home Assistant)
 
         issued = time.time()
-        token = jwt.encode({"iss": self._team_id, "iat": int(issued)}, self._key, algorithm="ES256",
-                           headers={"kid": self._key_id})
+        try:
+            token = jwt.encode({"iss": self._team_id, "iat": int(issued)}, self._key, algorithm="ES256",
+                               headers={"kid": self._key_id})
+        except jwt.PyJWTError as err:
+            raise ValueError(f"Invalid APNS push key: {err}") from err
         self._jwt = (token, issued)
         return token
 
@@ -220,7 +250,15 @@ class LiveActivities:
             elif data.get("token"):
                 tokens[kind] = {"token": data["token"], "environment": environment, "activity_id": data.get("activity_id")}
             if kind == "morning" and isinstance(data.get("content"), dict):
-                s["morning_content"] = {**(s.get("morning_content") or {}), **data["content"]}
+                old = s.get("morning_content") or {}
+                s["morning_content"] = {**old, **data["content"]}
+                # v0.6.2 item 18: a new get-ready length moves its push, and the card is pushed
+                # again at once (Home Assistant's push at the stop came before the app sent it).
+                keys = ("get_ready_minutes", "get_ready_at")
+                if any(k in data["content"] for k in keys) and any(old.get(k) != s["morning_content"].get(k) for k in keys):
+                    self.bridge.schedule_morning_marks()
+                    if self.configured and self.bridge.state.get("morning_updates_until") and self.bridge.is_home():
+                        self.bridge.hass.async_create_task(self.morning())
         self.bridge._changed()
         return {"live_activity_pushes": self.configured}
 
@@ -307,16 +345,19 @@ class LiveActivities:
         backstop = min(rungs) if rungs else None
         first = dt_util.parse_datetime(state.get("series_start") or "")
         drive = state.get("drive_minutes") if isinstance(state.get("drive_minutes"), int) else extra.get("drive_minutes")
+        ready = morning_get_ready(extra, leave_by)
         content = content_state(
             "morning", firstAlarm=first, leaveBy=leave_by, driveMinutes=drive,
             worstCaseMinutes=extra.get("worst_case_minutes"),
             driveWeather=drive_weather or extra.get("drive_weather"), dayWeather=day_weather or extra.get("day_weather"),
             nextBackstopName=backstop[1].capitalize() if backstop else None, nextBackstop=backstop[0] if backstop else None,
+            getReadyAt=ready,
         )
         title = state.get("label") or "Leave by"
         # v0.4.11 item 20: stale at Leave by, so the Lock Screen turns to "Past leave time" then
-        # on its own.
-        return await self._push("morning", "update", content, title=title, stale=leave_by,
+        # on its own. v0.6.2 item 18: while the get-ready time is ahead, stale then instead; the
+        # pushes at the get-ready time and at leave-by turn the card to Leave in and Past leave time.
+        return await self._push("morning", "update", content, title=title, stale=morning_stale(ready, leave_by, now),
                                 alert={"title": f"Leave by {timefmt.short(leave_by)}", "body": title})
 
     async def on_the_way(self, event_start: datetime) -> bool:

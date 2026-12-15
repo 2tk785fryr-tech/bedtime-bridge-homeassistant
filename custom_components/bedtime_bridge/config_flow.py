@@ -373,7 +373,7 @@ def _schema(hass: HomeAssistant, current: dict[str, Any]) -> vol.Schema:
                 CONF_RERUN_MINUTES, default=current.get(CONF_RERUN_MINUTES) or DEFAULT_RERUN_MINUTES
             ): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=60, step=1, unit_of_measurement="min")),
             vol.Optional(CONF_HOME_CHECKS, description=home_checks_suggestion()): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=["cover", "lock", "binary_sensor"], multiple=True)
+                selector.EntitySelectorConfig(domain=["cover", "lock", "binary_sensor", "alarm_control_panel"], multiple=True)
             ),
             vol.Required(
                 CONF_CURTAIN_OFFSET, default=current.get(CONF_CURTAIN_OFFSET) or DEFAULT_CURTAIN_OFFSET

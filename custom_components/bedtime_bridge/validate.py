@@ -22,7 +22,7 @@ def clean(settings: dict[str, Any], defaults: dict[str, Any], what: str) -> dict
         if isinstance(default, bool):
             ok = isinstance(value, bool)
         elif isinstance(default, int):
-            ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            ok = isinstance(value, int) and not isinstance(value, bool) and value >= (5 if key == "reminder_every_minutes" else 0)
         elif isinstance(default, str) and _CLOCK.match(default):
             ok = isinstance(value, str) and bool(_CLOCK.match(value))
         elif isinstance(default, str):

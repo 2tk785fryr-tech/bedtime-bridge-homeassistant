@@ -11,7 +11,7 @@ integration lets your house take part: it knows when you snooze, stop, nap, wind
 bed, turns switches on and off for your own automations, and works out backstops that step in
 with lights and speakers if you're still in bed when you should be up.
 
-This repo holds only the latest version of the integration (**0.6.2**), plus generic
+This repo holds only the latest version of the integration (**0.6.3**), plus generic
 blueprints you can import with one tap.
 
 **New with app 0.6.1 (integrations 0.6.1 and 0.6.2):**

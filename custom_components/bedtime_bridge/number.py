@@ -34,7 +34,7 @@ class BridgeSetting(BedtimeBridgeEntity, NumberEntity):
             shift = key.removeprefix(SHIFT_LEAD_PREFIX)
             self._attr_translation_key = "shift_lead"
             self._attr_translation_placeholders = {"shift": shift}
-            self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = 0, 240, 5
+            self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = 0, 300, 5
         elif key in LADDER_SETTINGS:
             _, low, high, step, _default = LADDER_SETTINGS[key]
             self._attr_translation_key = key
