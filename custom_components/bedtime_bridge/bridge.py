@@ -30,6 +30,7 @@ from . import helpers as made
 from . import ladder as ldr
 from . import briefing as brf
 from . import reports, timefmt, weekly
+from .homeoverview import HomeOverview
 from .awake import NoAlarmMorning
 from .clears import OwedClears
 from .liveactivity import LiveActivities, morning_get_ready
@@ -75,6 +76,7 @@ from .const import (
     CONF_CURTAIN_OFFSET,
     CONF_EXIT_LATCH,
     CONF_HOME_CHECKS,
+    HOME_OVERVIEW_MESSAGES,
     CONF_HOME_ONLY,
     CONF_NOTIFY,
     CONF_PHONE_COMMANDS,
@@ -394,6 +396,7 @@ class BedtimeBridge:
         self.live = LiveActivities(self)
         # Mornings with no alarms (v0.4.6 item 2).
         self.awake = NoAlarmMorning(self)
+        self.home_overview = HomeOverview(self)
         # Bedtime pending and Good night (v0.4.8 items 1 and 5).
         self.pending = BedtimePending(self)
         # Command pushes waiting for their shortcut to report it ran (v0.4.8 item 11).
@@ -705,6 +708,11 @@ class BedtimeBridge:
         kind = message.get("type")
         raw_data = message.get("data")
         data = raw_data if isinstance(raw_data, dict) else {}
+        if kind in HOME_OVERVIEW_MESSAGES:
+            # v0.6.2 item 25: answered on its own. The open screen asks every few seconds, and
+            # nothing here touches alarms, the plan, wind-down or owed clears.
+            versions = {"integration_version": INTEGRATION_VERSION, "min_app": MIN_APP_VERSION}
+            return {**await self.home_overview.handle(kind, data), **versions}
         handler = {
             MSG_CONTEXT: self._context,
             MSG_FORECAST: self._forecast,

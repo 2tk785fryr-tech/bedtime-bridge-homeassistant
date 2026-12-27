@@ -117,6 +117,7 @@ triggers:
     id: end
 
 variables:
+  napping_helper: !input napping_helper
   room_sensors: !input room_sensors
   wait_minutes: !input wait_minutes
   covers: !input covers
@@ -153,15 +154,12 @@ actions:
                      and room_sensors | select('is_state', 'on') | list | count == 0 }}
             then:
               - stop: Not napping in this room
-          # Remember how the room was, then get it ready.
-          - if:
-              - condition: template
-                value_template: "{{ (covers + lights_off) | count > 0 }}"
-            then:
-              - action: scene.create
-                data:
-                  scene_id: "{{ snapshot_id }}"
-                  snapshot_entities: "{{ covers + lights_off }}"
+          # Remember how the room was, then get it ready. With no curtains or lights it's only the
+          # mark that the nap was in this room (never turned on), for the end.
+          - action: scene.create
+            data:
+              scene_id: "{{ snapshot_id }}"
+              snapshot_entities: "{{ (covers + lights_off) or [napping_helper] }}"
           - if:
               - condition: template
                 value_template: "{{ covers | count > 0 }}"
@@ -185,14 +183,16 @@ actions:
             id: end
         sequence:
           # Only undo what this automation did (it saved the room when it acted).
+          - variables:
+              acted: "{{ states[snapshot] is not none }}"
           - if:
               - condition: template
-                value_template: "{{ states[snapshot] is not none }}"
+                value_template: "{{ acted }}"
             then:
               - choose:
                   - conditions:
                       - condition: template
-                        value_template: "{{ end_behaviour == 'restore' }}"
+                        value_template: "{{ end_behaviour == 'restore' and (covers + lights_off) | count > 0 }}"
                     sequence:
                       - action: scene.turn_on
                         target:
@@ -210,5 +210,8 @@ actions:
               - action: scene.delete
                 target:
                   entity_id: "{{ snapshot }}"
-          - choose: []
-            default: !input end_actions
+          # Your own end actions, only after a nap in this room.
+          - if:
+              - condition: template
+                value_template: "{{ acted or room_sensors | count == 0 }}"
+            then: !input end_actions

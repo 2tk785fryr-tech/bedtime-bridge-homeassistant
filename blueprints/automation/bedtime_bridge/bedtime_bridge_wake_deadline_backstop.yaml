@@ -19,9 +19,10 @@ blueprint:
     - Late, still haven't left the bedroom: a critical push and the announcement.
 
 
-    Getting up and leaving the bedroom (the exit latch turning on) stands it down; a latch
-    that turned on before your first alarm (a trip out in the night) is ignored once you're
-    back in bed. A bed sensor that reads unavailable counts as in bed, so a dropout
+    Getting up and leaving the bedroom (the exit latch turning on) stands it down, even with
+    someone else or a pet still in the bed. Getting back into bed after that counts as in bed
+    for the early and deadline steps and the reminders. A latch that turned on before your
+    first alarm (a trip out in the night) is ignored once you're back in bed. A bed sensor that reads unavailable counts as in bed, so a dropout
     escalates instead of going quiet. On a day off with your own alarm and backstops on, the integration marks the
     backstops gentle: each one then only does what the early one does.
 
@@ -102,7 +103,8 @@ blueprint:
         presence_entities:
           name: Only when you're home (optional)
           description: >
-            Away, or in any other zone, stops the backstops; unknown counts as home. Pick the
+            Everyone picked away, or in any other zone, stops the backstops; any one of them home
+            (or unknown) keeps them on. Pick the
             same person as under Bedtime Bridge's Configure (it keeps its backstops off while
             you're away too). Leave empty to run whether you're home or not.
           default: []
@@ -250,6 +252,7 @@ variables:
   bed_sensor: !input bed_sensor
   latch_helper: !input latch_helper
   presence_entities: !input presence_entities
+  ladder_status_sensor: !input ladder_status_sensor
   rung_early_sensor: !input rung_early_sensor
   rung_deadline_sensor: !input rung_deadline_sensor
   rung_late_sensor: !input rung_late_sensor
@@ -276,21 +279,23 @@ triggers:
     event: start
     id: ha_start
 
+# After a restart these wait: entities read unavailable at first, so they're checked again once
+# the settle time has passed (the first step below).
 conditions:
   # Counts matches, so an override entity that no longer exists can't suppress the ladder.
   - alias: No override on
     condition: template
-    value_template: "{{ expand(override_entities) | selectattr('state', 'eq', 'on') | list | count == 0 }}"
+    value_template: >-
+      {{ trigger.id == 'ha_start'
+         or expand(override_entities) | selectattr('state', 'eq', 'on') | list | count == 0 }}
   - alias: Ladder is armed
-    condition: state
-    entity_id: !input ladder_status_sensor
-    state: armed
-  - alias: Not away (unknown counts as home)
+    condition: template
+    value_template: "{{ trigger.id == 'ha_start' or is_state(ladder_status_sensor, 'armed') }}"
+  - alias: Not away (any one of them home, or unknown, counts as home)
     condition: template
     value_template: >-
-      {{ expand(presence_entities)
-         | rejectattr('state', 'in', ['home', 'unknown', 'unavailable'])
-         | list | count == 0 }}
+      {{ trigger.id == 'ha_start' or presence_entities | count == 0
+         or presence_entities | map('states') | select('in', ['home', 'unknown', 'unavailable']) | list | count > 0 }}
 
 actions:
   - if:
@@ -299,6 +304,16 @@ actions:
     then:
       - delay:
           seconds: !input startup_settle_seconds
+      - if:
+          - alias: An override on, not armed, or away
+            condition: template
+            value_template: >-
+              {{ expand(override_entities) | selectattr('state', 'eq', 'on') | list | count > 0
+                 or not is_state(ladder_status_sensor, 'armed')
+                 or (presence_entities | count > 0 and presence_entities | map('states')
+                     | select('in', ['home', 'unknown', 'unavailable']) | list | count == 0) }}
+        then:
+          - stop: Not armed after the restart
 
   - variables:
       # A time trigger acts on its own rung; after a restart, the latest rung that passed
@@ -327,6 +342,7 @@ actions:
       # A latch that turned on before the first alarm (a trip out in the night) only counts
       # while the bed is empty: back in bed, it doesn't stand the ladder down. Up and out after
       # the first alarm counts even with the bed still reading occupied (a partner, a pet).
+      # Written with {{ }}: the bare word false would be text, which counts as true.
       # The first alarm is the rungs' first_alarm attribute when it belongs to this morning
       # (within 12 hours before the early rung); otherwise, or with an older integration, the
       # early rung.
@@ -339,11 +355,26 @@ actions:
               and alarm >= early - timedelta(hours=12) -%}{%- set first = [alarm, early] | min -%}
         {%- else -%}{%- set first = early -%}
         {%- endif -%}
-        {%- if l is none or l.state != 'on' -%}false
-        {%- elif first is none or l.last_changed >= first -%}true
+        {%- if l is none or l.state != 'on' -%}{{ false }}
+        {%- elif first is none or l.last_changed >= first -%}{{ true }}
         {%- else -%}{{ not bed_occupied }}
         {%- endif -%}
       never_exited: "{{ not latch_counts if has_latch else bed_occupied }}"
+      # Still in bed, or back in it: the bed sensor changed after you left the bedroom. A bed that
+      # has read occupied since before you left is someone else (or a pet).
+      # After a restart both times are just when Home Assistant started, so they can't tell who it
+      # is: an occupied bed counts as you.
+      settle: !input startup_settle_seconds
+      in_bed: >-
+        {%- set l = states[latch_helper] if has_latch else none -%}
+        {%- set b = states[bed_sensor] -%}
+        {%- set up = as_datetime(this.last_changed) if this else none -%}
+        {%- set restored = up is not none and l is not none and b is not none
+              and (l.last_changed - up).total_seconds() | abs <= settle
+              and (b.last_changed - up).total_seconds() | abs <= settle -%}
+        {{ bed_occupied and (not latch_counts or l is none or b is none or restored
+                             or b.last_changed > l.last_changed) }}
+      started: "{{ now().isoformat() }}"
       gentle: >-
         {{ state_attr({'early': rung_early_sensor, 'deadline': rung_deadline_sensor,
                        'late': rung_late_sensor}.get(rung, ''), 'firing') == 'gentle' }}
@@ -357,7 +388,7 @@ actions:
 
       # Early, still in bed: gentle light and a push.
       - conditions:
-          - "{{ rung == 'early' and bed_occupied }}"
+          - "{{ rung == 'early' and in_bed }}"
         sequence:
           - event: bedtime_bridge_backstop_fired
             event_data:
@@ -376,14 +407,15 @@ actions:
             data:
               title: Time to get up
               message: >-
-                Still in bed. Deadline is
-                {{ as_datetime(states(rung_deadline_sensor)) | as_local | as_timestamp | timestamp_custom('%H:%M', true) }}.
+                {%- set deadline = as_datetime(states(rung_deadline_sensor)) -%}
+                Still in bed.
+                {%- if deadline is not none %} Deadline is {{ deadline | as_local | as_timestamp | timestamp_custom('%H:%M', true) }}.{% endif %}
               data:
                 tag: wake_backstop
 
       # Deadline, still in bed: everything, then reminders until the bed clears.
       - conditions:
-          - "{{ rung == 'deadline' and bed_occupied and not gentle }}"
+          - "{{ rung == 'deadline' and in_bed and not gentle }}"
         sequence:
           - event: bedtime_bridge_backstop_fired
             event_data:
@@ -426,7 +458,13 @@ actions:
                 - delay:
                     minutes: !input repeat_interval_minutes
                 - if:
-                    - "{{ states(bed_sensor) != 'off' }}"
+                    # Leaving the bedroom since the deadline ends them too, unless you got back in bed.
+                    - >-
+                      {%- set l = states[latch_helper] if has_latch else none -%}
+                      {%- set b = states[bed_sensor] -%}
+                      {%- set left = l is not none and l.state == 'on' and l.last_changed >= as_datetime(started)
+                            and (b is none or l.last_changed >= b.last_changed) -%}
+                      {{ states(bed_sensor) != 'off' and not left }}
                   then:
                     - action: "{{ notify_action }}"
                       data:
@@ -445,7 +483,7 @@ actions:
                         message: clear_notification
                         data:
                           tag: wake_backstop
-                    - stop: Bed cleared
+                    - stop: Out of bed
           - action: "{{ notify_action }}"
             data:
               title: No further reminders
@@ -511,7 +549,7 @@ actions:
       # Your own alarm with backstops on (gentle): later rungs do only what the early one does.
       - conditions:
           - "{{ gentle }}"
-          - "{{ (rung == 'deadline' and bed_occupied) or (rung == 'late' and never_exited) }}"
+          - "{{ (rung == 'deadline' and in_bed) or (rung == 'late' and never_exited) }}"
         sequence:
           - event: bedtime_bridge_backstop_fired
             event_data:

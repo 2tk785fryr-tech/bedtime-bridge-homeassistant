@@ -38,6 +38,7 @@ from .const import (
     CONF_CURTAIN_OFFSET,
     CONF_EXIT_LATCH,
     CONF_HOME_CHECKS,
+    CONF_HOME_OVERVIEW,
     CONF_HOME_ONLY,
     CONF_NOTIFY,
     CONF_PHONE_COMMANDS,
@@ -122,6 +123,7 @@ OPTION_KEYS = [
     CONF_SLEEP_IN,
     CONF_CURTAIN_OFFSET,
     CONF_HOME_CHECKS,
+    CONF_HOME_OVERVIEW,
     CONF_AWAKE_HELPER,
     CONF_RERUN_MINUTES,
     CONF_NAP_HELPER,
@@ -175,7 +177,7 @@ def _with_source(*options: str) -> list[str]:
 
 
 PAGES: dict[str, list[str]] = {
-    "you": [CONF_PRESENCE, CONF_HOME_ONLY, CONF_HOME_CHECKS],
+    "you": [CONF_PRESENCE, CONF_HOME_ONLY, CONF_HOME_CHECKS, CONF_HOME_OVERVIEW],
     "wake": [CONF_WAKE_ACTION, *_with_source(CONF_SNOOZE_HELPER, CONF_STOP_HELPER, CONF_EARLY_HELPER, CONF_SLEEP_IN,
                                              CONF_AWAKE_HELPER), CONF_AWAKE_ON_MEANS],
     "bedroom": [CONF_BED_SENSOR, CONF_PARTNER_BED, CONF_BEDROOM_DOOR, CONF_HALLWAY_SENSORS, *_with_source(CONF_EXIT_LATCH),
@@ -375,6 +377,7 @@ def _schema(hass: HomeAssistant, current: dict[str, Any]) -> vol.Schema:
             vol.Optional(CONF_HOME_CHECKS, description=home_checks_suggestion()): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["cover", "lock", "binary_sensor", "alarm_control_panel"], multiple=True)
             ),
+            vol.Required(CONF_HOME_OVERVIEW, default=current.get(CONF_HOME_OVERVIEW) is True): selector.BooleanSelector(),
             vol.Required(
                 CONF_CURTAIN_OFFSET, default=current.get(CONF_CURTAIN_OFFSET) or DEFAULT_CURTAIN_OFFSET
             ): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=120, step=5, unit_of_measurement="min")),

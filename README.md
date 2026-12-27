@@ -11,10 +11,21 @@ integration lets your house take part: it knows when you snooze, stop, nap, wind
 bed, turns switches on and off for your own automations, and works out backstops that step in
 with lights and speakers if you're still in bed when you should be up.
 
-This repo holds only the latest version of the integration (**0.6.3**), plus generic
+This repo holds only the latest version of the integration (**0.6.4**), plus generic
 blueprints you can import with one tap.
 
-**New with app 0.6.1 (integrations 0.6.1 and 0.6.2):**
+**New with app 0.6.2 (integrations 0.6.3 and 0.6.4):**
+
+- **Home overview in the app.** Your house and bedroom at bedtime on one screen: the alarm system,
+  outside doors, locks, garage, lights, ceiling fan, curtains and bed. It's off until you turn it on
+  under **Configure → You and home → Home overview in the app**; then pick your devices in the app.
+  The garage door can only be closed from the app, never opened. While it's on, anyone who has your
+  webhook address could see and change those kinds of devices, so keep the address private.
+- **A backup check after each alarm.** If the iPhone's alarm didn't ring, Home Assistant wakes the
+  phone so it does.
+- **Get ready, then leave.** The morning Live Activity can count down to when to get ready first.
+
+**Since app 0.6.1 (integrations 0.6.1 and 0.6.2):**
 
 - **Backstops for appointments.** Before you leave for one with a place, and after your last alarm
   (15, 30 and 45 minutes by default) for one at home or with no place. Each appointment has its own
@@ -88,8 +99,9 @@ the options is optional.
 **Keep the link and addresses private.** The long code at the end of each address is the only
 key, as with any Home Assistant webhook. Anyone who has it can see your alarm and shift times and
 whether you're home, and can send alarm updates, run the wake and bedtime routines, disarm,
-change the integration's settings, reset the alarms and backstops, or write reports. If you think
-it got out, delete the integration and add it again: that makes new addresses, but you set it up
+change the integration's settings, reset the alarms and backstops, or write reports. With **Home
+overview in the app** turned on (it's off by default), they could also see and change your alarm
+system, locks, lights, fans and covers. If you think it got out, delete the integration and add it again: that makes new addresses, but you set it up
 and pair the phone again.
 
 ---

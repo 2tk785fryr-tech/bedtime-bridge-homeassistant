@@ -5,7 +5,7 @@ EVENT = "bedtime_bridge"
 
 # v0.5.2 item 11: this integration's version (the same as manifest.json) and the lowest app
 # version it needs. Each release sets them. An app that sends no version is from before 0.5.2.
-INTEGRATION_VERSION = "0.6.3"
+INTEGRATION_VERSION = "0.6.4"
 MIN_APP_VERSION = "0.5.0"
 APP_VERSION_BEFORE_CHECK = "0.5.1"
 ISSUE_APP_OUTDATED = "app_outdated"
@@ -48,6 +48,8 @@ CONF_REARM_MINUTES = "rearm_minutes"
 CONF_SLEEP_IN = "sleep_in_helper"
 CONF_CURTAIN_OFFSET = "curtain_offset_minutes"
 CONF_HOME_CHECKS = "home_check_entities"
+# v0.6.2 item 25: the app's Home overview may read and change devices. Off until turned on.
+CONF_HOME_OVERVIEW = "home_overview"
 CONF_AWAKE_HELPER = "awake_helper"
 # v0.4.2 item 3: on while you nap at home (house automations on it are yours).
 CONF_NAP_HELPER = "napping_helper"
@@ -329,6 +331,11 @@ MSG_HEALTH = "health"
 MSG_SET_SETTING = "set_setting"
 # v0.6.1 item 35: the phone changing the backstops switch and times (or asking for them).
 MSG_BACKSTOP_SETTINGS = "backstop_settings"
+# v0.6.2 item 25: the Home overview: devices to pick from, their states, and one change.
+MSG_HOME_DEVICES = "home_devices"
+MSG_HOME_STATES = "home_states"
+MSG_HOME_COMMAND = "home_command"
+HOME_OVERVIEW_MESSAGES = (MSG_HOME_DEVICES, MSG_HOME_STATES, MSG_HOME_COMMAND)
 # v0.5.5 item 16: the phone's answer to the check before wind-down: nothing changed since the
 # evening plan. (Something changed: it sends a new preview instead.)
 MSG_PLAN_CURRENT = "plan_current"

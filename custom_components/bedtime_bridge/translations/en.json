@@ -33,6 +33,7 @@
           "sleep_in_helper": "Sleep In helper",
           "curtain_offset_minutes": "Curtains open after sunrise",
           "home_check_entities": "Check these when I'm away",
+          "home_overview": "Home overview in the app",
           "awake_helper": "Awake For Day helper",
           "napping_helper": "Napping helper",
           "rerun_minutes": "Bedtime again after back in bed for",
@@ -73,6 +74,7 @@
           "sleep_in_helper": "Turned on when your first alarm is after the curtains open and off when it's before, each time the phone plans, and on when you skip a morning to sleep in. Only while you're home. Temporary alarms never touch it.",
           "curtain_offset_minutes": "Match your curtain automation's open time (sunrise plus this).",
           "home_check_entities": "Doors, locks and the garage the app's Away Bedtime Summary checks when you go to bed away from home. Anything open, unlocked or not responding is read out; otherwise it says everything at home is good.",
+          "home_overview": "Lets the app's Home overview list your devices, show their state and change the ones you pick: arm or disarm the alarm, lock or unlock a door, close the garage, and set lights, the fan and curtains. While this is on, anyone who has your webhook address could do the same, so keep it private.",
           "awake_helper": "Turned back on when you undo bedtime (\"Not going to sleep yet\" in the app), so the house is in day mode while you're up.",
           "napping_helper": "Turned on when you start a nap at home (Nap in the app) and off when it ends, for your own house automations. Leave empty for none.",
           "rerun_minutes": "After undoing bedtime, once the bed reads occupied this long without a break, RUN_BEDTIME is sent so your bedtime shortcut runs again (within 6 hours).",
@@ -126,11 +128,13 @@
         "data": {
           "presence_entities": "You (person or tracker)",
           "home_only": "Only run routines when you're home",
-          "home_check_entities": "Check these when I'm away"
+          "home_check_entities": "Check these when I'm away",
+          "home_overview": "Home overview in the app"
         },
         "data_description": {
           "home_only": "Snooze, stop and Start Bedtime Routine skip the helpers and wake events while you're away. If your location is unknown, you count as home.",
-          "home_check_entities": "Doors, locks and the garage the app's Away Bedtime Summary checks when you go to bed away from home. Anything open, unlocked or not responding is read out; otherwise it says everything at home is good."
+          "home_check_entities": "Doors, locks and the garage the app's Away Bedtime Summary checks when you go to bed away from home. Anything open, unlocked or not responding is read out; otherwise it says everything at home is good.",
+          "home_overview": "Lets the app's Home overview list your devices, show their state and change the ones you pick: arm or disarm the alarm, lock or unlock a door, close the garage, and set lights, the fan and curtains. While this is on, anyone who has your webhook address could do the same, so keep it private."
         }
       },
       "wake": {
